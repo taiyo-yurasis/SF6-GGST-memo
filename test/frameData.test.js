@@ -8,6 +8,7 @@ import {
   filterMoves,
   findFramePunishStarters,
   isPunishStarterCandidate,
+  convertGgstHToHs,
 } from '../src/services/frameData.js';
 
 const entry = (over = {}) => ({
@@ -134,4 +135,92 @@ test('bundled data: starter suggestions are standing moves only', () => {
   const pot = findFramePunishStarters(movesOf(ggst, 'Potemkin'), -8);
   assert.ok(pot.every((m) => m.guard !== '投' && m.startup >= 3));
   assert.ok(!pot.some((m) => m.name.includes('F.D.B.')));
+});
+
+test('convertGgstHToHs rewrites button-position H only', () => {
+  const converted = [
+    ['5H', '5HS'],
+    ['j.H', 'j.HS'],
+    ['623H~6H', '623HS~6HS'],
+    ['236[H]', '236[HS]'],
+    ['236{H}', '236{HS}'],
+    ['5H Level 2', '5HS Level 2'],
+    ['立ちH（血気Lv1）', '立ちHS（血気Lv1）'],
+    ['ヴォルカニックヴァイパー（H）', 'ヴォルカニックヴァイパー（HS）'],
+    ['（H・空中）', '（HS・空中）'],
+    ['5HH', '5HSHS'],
+    ['6HHH', '6HSHSHS'],
+    ['前HH', '前HSHS'],
+    ['H', 'HS'],
+    ['Hタンデムトップ', 'HSタンデムトップ'],
+  ];
+  for (const [input, expected] of converted) {
+    assert.equal(convertGgstHToHs(input), expected, input);
+    // Idempotent: converting the result again changes nothing.
+    assert.equal(convertGgstHToHs(expected), expected, `idempotent: ${expected}`);
+  }
+
+  const untouched = [
+    'Horn',
+    'Hammer',
+    'Hover Dash',
+    'Howling Metron',
+    'High-Pass Filter Gravity',
+    '214K(HOLD)',
+    '236S (2-Hit)',
+    'Ball Hit',
+    '蚊鉤（HS）',
+    'HSグレイヴリーパー',
+    'インフェルノディバイダー（HS版）',
+    '5HS',
+    '5HSHS',
+  ];
+  for (const input of untouched) {
+    assert.equal(convertGgstHToHs(input), input, input);
+  }
+});
+
+test('GGST normalization applies HS notation to name/command, not notes or SF6', () => {
+  const ggst = validateFrameDataArray([entry({
+    game: 'GGST',
+    version: '2.04',
+    character: 'Sol Badguy',
+    moves: [{
+      name: '立ちH', command: '5H', category: 'normal',
+      startup: 11, active: 6, recovery: 21, onHit: 0, onBlock: -6,
+      guard: '上', notes: 'HKD', needsVerify: false,
+    }],
+  })]);
+  const gm = ggst.characters[0].moves[0];
+  assert.equal(gm.name, '立ちHS');
+  assert.equal(gm.command, '5HS');
+  assert.equal(gm.notes, 'HKD');
+
+  const sf6 = validateFrameDataArray([entry({
+    moves: [{
+      name: '立ち強P', command: '5HP', category: 'normal',
+      startup: 10, active: 4, recovery: 20, onHit: 0, onBlock: -5,
+      guard: '上', notes: '', needsVerify: false,
+    }],
+  })]);
+  assert.equal(sf6.characters[0].moves[0].command, '5HP');
+
+  // Search hits with both the HS spelling and the old H spelling.
+  const moves = ggst.characters[0].moves;
+  assert.equal(filterMoves(moves, { game: 'GGST', query: '5HS' }).length, 1);
+  assert.equal(filterMoves(moves, { game: 'GGST', query: '5H' }).length, 1);
+  assert.equal(filterMoves(moves, { game: 'GGST', query: '立ちHS' }).length, 1);
+});
+
+test('bundled GGST data: every move is fully HS-normalized after validation', () => {
+  const raw = JSON.parse(readFileSync(new URL('../public/data/ggst-frame-data-2.04.json', import.meta.url), 'utf8'));
+  const ds = validateFrameDataArray(raw);
+  for (const c of ds.characters) {
+    for (const m of c.moves) {
+      assert.equal(convertGgstHToHs(m.command), m.command, `${c.character} ${m.command}`);
+      assert.equal(convertGgstHToHs(m.name), m.name, `${c.character} ${m.name}`);
+    }
+  }
+  const sol = ds.characters.find((c) => c.character === 'Sol Badguy');
+  assert.ok(sol.moves.some((m) => m.name === '立ちHS' && m.command === '5HS'));
 });

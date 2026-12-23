@@ -60,7 +60,7 @@ try {
 }
 
 const ui = {
-  tab: 'frames',
+  tab: 'today',
   datasets: { SF6: null, GGST: null },
   expandedMoveKey: null,
   comboFilters: { char: 'ALL', mastery: 'ALL', verifyOnly: false, query: '' },
