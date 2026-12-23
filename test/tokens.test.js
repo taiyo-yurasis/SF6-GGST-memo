@@ -57,3 +57,54 @@ test('rendered badges escape token text', () => {
   assert.doesNotMatch(html, /<img/);
   assert.match(html, /&lt;img/);
 });
+
+test('SF6 strength+button grouping (new keyboard tokens)', () => {
+  assert.deepEqual(texts(['2', '3', '6', 'H', 'P']), ['236HP']);
+  assert.deepEqual(texts(['2', 'M', 'K']), ['2MK']);
+  assert.deepEqual(texts(['2', '3', '6', 'P', 'P']), ['236PP']);
+  assert.deepEqual(texts(['2', '3', '6', 'K', 'K']), ['236KK']);
+  assert.deepEqual(texts(['P', 'P']), ['PP']);
+  assert.deepEqual(texts(['L', 'P']), ['LP']);
+  assert.deepEqual(texts(['5', 'H', 'P', '▶', '2', 'L', 'K']), ['5HP', '▶', '2LK']);
+  // A completed move ends the badge; following digits start the next one.
+  assert.deepEqual(texts(['2', 'M', 'K', '2', 'M', 'K']), ['2MK', '2MK']);
+  // Unfinished strength stays in the pending badge.
+  const pending = groupTokens(['2', 'M']);
+  assert.deepEqual(pending.map((g) => [g.text, g.complete]), [['2M', false]]);
+});
+
+test('GGST button grouping', () => {
+  assert.deepEqual(texts(['2', '3', '6', 'S']), ['236S']);
+  assert.deepEqual(texts(['6', '2', '3', 'HS']), ['623HS']);
+  assert.deepEqual(texts(['2', 'c.S', '▶', 'f.S']), ['2c.S', '▶', 'f.S']);
+  assert.deepEqual(texts(['JHS', '▶', '2', 'D']), ['JHS', '▶', '2D']);
+  assert.deepEqual(texts(['2', '3', '6', 'AD']), ['236AD']);
+});
+
+test('state/system/SA tokens stay single badges', () => {
+  assert.deepEqual(
+    texts(['Ch', '2', 'M', 'K', '▶', 'PCh', '5', 'H', 'P', '▶', 'SA3']),
+    ['Ch', '2MK', '▶', 'PCh', '5HP', '▶', 'SA3']
+  );
+  assert.deepEqual(
+    texts(['Cb', '2', 'S', '▶', 'JC', '▶', 'DC', '▶', 'RC', '▶', 'RCC']),
+    ['Cb', '2S', '▶', 'JC', '▶', 'DC', '▶', 'RC', '▶', 'RCC']
+  );
+  assert.deepEqual(texts(['2', 'M', 'K', '▶', 'DR', '▶', 'CDR']), ['2MK', '▶', 'DR', '▶', 'CDR']);
+  assert.deepEqual(texts(['De.', '2', 'M', 'K']), ['De.', '2MK']);
+});
+
+test('state and SA badge classes', () => {
+  const html = renderComboBadgesHtml(['Ch', '2', 'M', 'K', '▶', 'SA1'], '');
+  assert.match(html, /tok-badge is-state">Ch</);
+  assert.match(html, /tok-badge is-atk">2MK</);
+  assert.match(html, /tok-badge is-sa">SA1</);
+});
+
+test('space token breaks grouping and renders as a gap', async () => {
+  const { serializeTokens } = await import('../src/utils/tokens.js');
+  assert.deepEqual(texts(['2', 'M', 'K', ' ', '2', 'M', 'K']), ['2MK', ' ', '2MK']);
+  assert.equal(serializeTokens(['2', 'M', 'K', ' ', '2', 'M', 'K']), '2MK 2MK');
+  const html = renderComboBadgesHtml(['2', 'M', 'K', ' ', '5', 'H', 'P'], '');
+  assert.match(html, /class="tok-space"/);
+});
