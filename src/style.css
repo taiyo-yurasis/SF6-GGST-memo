@@ -50,78 +50,118 @@
   --t-base: 180ms ease;
 }
 
-/* SF6 Theme: Modern tight dark slate + Amber Orange & Cyan */
+/* SF6 Theme (confirmed flat palette 2026-12-23): deep navy + cyan/pink */
 [data-game="SF6"] {
-  --bg-app: #0c1016;
-  --bg-surface: #131923;
-  --bg-elevated: #19212e;
-  --bg-hover: #212c3d;
-  --bg-input: #0e141d;
-  --border-subtle: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(148, 163, 184, 0.26);
+  --bg: #0b0f19;
+  --surface: #131b2c;
+  --surface-2: #1a243a;
+  --border: rgba(56, 189, 248, 0.22);
+  --text: #f1f5f9;
+
+  --bg-app: #0b0f19;
+  --bg-surface: #131b2c;
+  --bg-elevated: #1a243a;
+  --bg-hover: #22304d;
+  --bg-input: #0d1424;
+  --border-subtle: rgba(56, 189, 248, 0.14);
+  --border-strong: rgba(56, 189, 248, 0.22);
 
   --text-primary: #f1f5f9;
-  --text-secondary: #9fb0c7;
-  --text-muted: #6c7f99;
+  --text-secondary: #c3cede;
+  --text-muted: #94a3b8;
 
-  --accent: #f97316;
-  --accent-hover: #fb923c;
-  --accent-soft: rgba(249, 115, 22, 0.15);
-  --accent-fg: #fff7ed;
-  --accent-2: #22d3ee;
-  --accent-2-soft: rgba(34, 211, 238, 0.14);
+  --accent: #00d2ff;
+  --accent-hover: #38e0ff;
+  --accent-soft: rgba(0, 210, 255, 0.14);
+  --accent-fg: #041018;
+  --accent-2: #ff3e9d;
+  --accent-2-soft: rgba(255, 62, 157, 0.16);
 
   /* Keyboard flat palette */
-  --key-bg: #1c2533;
-  --key-bg-active: #2a374b;
-  --key-fg: #f1f5f9;
-  --key-num-bg: #16202c;
-  --key-num-fg: #e2e8f0;
-  --key-atk-bg: #262e3d;
-  --key-atk-fg: #fff7ed;
-  --key-conn-bg: rgba(249, 115, 22, 0.2);
-  --key-conn-fg: #fdba74;
-  --key-special-bg: rgba(34, 211, 238, 0.16);
-  --key-special-fg: #67e8f9;
-  --key-del-bg: rgba(239, 68, 68, 0.18);
-  --key-del-fg: #fca5a5;
+  --key-bg: #1e293b;
+  --key-bg-active: #2b3a52;
+  --key-fg: #f8fafc;
+  --key-num-bg: #141c2e;
+  --key-num-fg: #bae6fd;
+  --key-atk-bg: #1e293b;
+  --key-atk-fg: #f8fafc;
+  --key-conn-bg: #0ea5e9;
+  --key-conn-fg: #031522;
+  --key-special-bg: #1e293b;
+  --key-special-fg: #f8fafc;
+  --key-del-bg: #3b1d28;
+  --key-del-fg: #fda4af;
+  --key-enter-bg: #00d2ff;
+  --key-enter-fg: #041018;
+  --key-sa-bg: linear-gradient(135deg, #00c6ff 0%, #ff3e9d 100%);
+  --key-sa-fg: #ffffff;
+
+  /* Badge palette */
+  --badge-bg: rgba(0, 210, 255, 0.14);
+  --badge-border: rgba(0, 210, 255, 0.4);
+  --badge-state-bg: rgba(245, 158, 11, 0.12);
+  --badge-state-border: rgba(245, 158, 11, 0.38);
+  --badge-state-fg: #fcd34d;
+  --badge-sa-bg: rgba(255, 62, 157, 0.2);
+  --badge-sa-border: rgba(255, 62, 157, 0.6);
+  --badge-sa-fg: #ffd7ea;
 }
 
-/* GGST Theme: Deep charcoal + Strive Crimson & Gold */
+/* GGST Theme (confirmed flat palette 2026-12-23): deep crimson + red/amber */
 [data-game="GGST"] {
-  --bg-app: #110d0e;
-  --bg-surface: #1a1416;
-  --bg-elevated: #231b1d;
-  --bg-hover: #2f2427;
-  --bg-input: #140f11;
-  --border-subtle: rgba(244, 213, 208, 0.12);
-  --border-strong: rgba(244, 213, 208, 0.24);
+  --bg: #12080a;
+  --surface: #1e0d11;
+  --surface-2: #2b1318;
+  --border: rgba(248, 113, 113, 0.28);
+  --text: #fef2f2;
 
-  --text-primary: #faf3f2;
-  --text-secondary: #c4aeab;
-  --text-muted: #8c7673;
+  --bg-app: #12080a;
+  --bg-surface: #1e0d11;
+  --bg-elevated: #2b1318;
+  --bg-hover: #3a1a21;
+  --bg-input: #170a0e;
+  --border-subtle: rgba(248, 113, 113, 0.16);
+  --border-strong: rgba(248, 113, 113, 0.28);
 
-  --accent: #e11d48;
-  --accent-hover: #f43f5e;
-  --accent-soft: rgba(225, 29, 72, 0.18);
-  --accent-fg: #fff1f2;
+  --text-primary: #fef2f2;
+  --text-secondary: #e7c4c4;
+  --text-muted: #d4a5a5;
+
+  --accent: #ef4444;
+  --accent-hover: #f87171;
+  --accent-soft: rgba(239, 68, 68, 0.16);
+  --accent-fg: #ffffff;
   --accent-2: #f59e0b;
   --accent-2-soft: rgba(245, 158, 11, 0.16);
 
   /* Keyboard flat palette */
-  --key-bg: #271d20;
-  --key-bg-active: #382a2e;
-  --key-fg: #faf3f2;
-  --key-num-bg: #1e1719;
-  --key-num-fg: #f1e4e2;
-  --key-atk-bg: #312327;
+  --key-bg: #2e151a;
+  --key-bg-active: #402028;
+  --key-fg: #fff1f2;
+  --key-num-bg: #1a0c0f;
+  --key-num-fg: #fde68a;
+  --key-atk-bg: #2e151a;
   --key-atk-fg: #fff1f2;
-  --key-conn-bg: rgba(225, 29, 72, 0.22);
-  --key-conn-fg: #fda4af;
-  --key-special-bg: rgba(245, 158, 11, 0.18);
-  --key-special-fg: #fcd34d;
-  --key-del-bg: rgba(239, 68, 68, 0.2);
-  --key-del-fg: #fca5a5;
+  --key-conn-bg: #f59e0b;
+  --key-conn-fg: #1c0f02;
+  --key-special-bg: #2e151a;
+  --key-special-fg: #fff1f2;
+  --key-del-bg: #4c1118;
+  --key-del-fg: #fecaca;
+  --key-enter-bg: #ef4444;
+  --key-enter-fg: #ffffff;
+  --key-sa-bg: linear-gradient(135deg, #00c6ff 0%, #ff3e9d 100%);
+  --key-sa-fg: #ffffff;
+
+  /* Badge palette */
+  --badge-bg: rgba(245, 158, 11, 0.14);
+  --badge-border: rgba(245, 158, 11, 0.45);
+  --badge-state-bg: rgba(245, 158, 11, 0.1);
+  --badge-state-border: rgba(245, 158, 11, 0.32);
+  --badge-state-fg: #fcd34d;
+  --badge-sa-bg: rgba(245, 158, 11, 0.28);
+  --badge-sa-border: rgba(245, 158, 11, 0.75);
+  --badge-sa-fg: #fde68a;
 }
 
 /* Reset & Base */
@@ -746,9 +786,9 @@ button {
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 700;
-  background: var(--bg-elevated);
+  background: var(--badge-bg);
   color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--badge-border);
   line-height: 1.25;
 }
 
@@ -765,23 +805,27 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-muted);
-  opacity: 0.75;
+  background: none;
+  border: none;
+  color: var(--accent);
   font-size: 9px;
   line-height: 1;
   padding: 0 1px;
   user-select: none;
 }
 
-.tok-badge.is-dir {
-  background: var(--key-num-bg);
-  color: var(--accent-2);
+.tok-badge.is-dir,
+.tok-badge.is-atk {
+  background: var(--badge-bg);
+  color: var(--text-primary);
+  border-color: var(--badge-border);
 }
 
-.tok-badge.is-atk {
-  background: var(--accent-soft);
-  color: var(--text-primary);
-  border-color: transparent;
+/* State tokens (Ch/PCh/Cb/De.): quiet amber */
+.tok-badge.is-state {
+  background: var(--badge-state-bg);
+  color: var(--badge-state-fg);
+  border-color: var(--badge-state-border);
 }
 
 .tok-badge.is-sys {
@@ -790,10 +834,17 @@ button {
   border-color: transparent;
 }
 
+/* SA1/2/3: accent-2 emphasis */
 .tok-badge.is-sa {
-  background: rgba(245, 158, 11, 0.22);
-  color: #fde68a;
-  border-color: transparent;
+  background: var(--badge-sa-bg);
+  color: var(--badge-sa-fg);
+  border-color: var(--badge-sa-border);
+}
+
+/* Space token: a small gap, not a badge */
+.tok-space {
+  display: inline-block;
+  width: 10px;
 }
 
 .tok-badge.is-note {
@@ -1091,9 +1142,9 @@ button {
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 700;
-  background: var(--bg-elevated);
+  background: var(--badge-bg);
   color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--badge-border);
   user-select: none;
   cursor: pointer;
 }
@@ -1105,26 +1156,38 @@ button {
   padding: 2px 3px;
 }
 
-.kb-tok.is-dir {
-  background: var(--key-num-bg);
-  color: var(--accent-2);
-}
-
+.kb-tok.is-dir,
 .kb-tok.is-atk {
-  background: var(--accent-soft);
-  border-color: transparent;
+  background: var(--badge-bg);
+  border-color: var(--badge-border);
 }
 
+/* State tokens (Ch/PCh/Cb/De.): quiet amber */
+.kb-tok.is-state {
+  background: var(--badge-state-bg);
+  color: var(--badge-state-fg);
+  border-color: var(--badge-state-border);
+}
+
+/* SA1/2/3: accent-2 emphasis */
 .kb-tok.is-sa {
-  background: rgba(245, 158, 11, 0.22);
-  color: #fde68a;
-  border-color: transparent;
+  background: var(--badge-sa-bg);
+  color: var(--badge-sa-fg);
+  border-color: var(--badge-sa-border);
 }
 
 .kb-tok.is-sys {
   background: var(--accent-2-soft);
   color: var(--accent-2);
   border-color: transparent;
+}
+
+/* Space token in preview: small tappable gap */
+.kb-space {
+  display: inline-block;
+  width: 12px;
+  min-height: 26px;
+  cursor: pointer;
 }
 
 .kb-cursor {
@@ -1154,8 +1217,9 @@ button {
   align-items: center;
   justify-content: center;
   min-height: 26px;
-  color: var(--text-muted);
-  opacity: 0.75;
+  background: none;
+  border: none;
+  color: var(--accent);
   font-size: 9px;
   line-height: 1;
   padding: 0 2px;
@@ -1189,8 +1253,8 @@ button {
 .kb-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  grid-template-rows: repeat(5, 48px); /* Key size M */
-  gap: 6px;
+  grid-template-rows: repeat(5, 56px); /* Key size M */
+  gap: 8px;
   position: relative;
   user-select: none;
   -webkit-user-select: none;
@@ -1229,11 +1293,6 @@ button {
   font-size: 15px;
 }
 
-.kb-key.k-atk {
-  background: var(--key-atk-bg);
-  color: var(--key-atk-fg);
-}
-
 .kb-key.k-conn {
   background: var(--key-conn-bg);
   color: var(--key-conn-fg);
@@ -1245,6 +1304,44 @@ button {
   color: var(--key-special-fg);
 }
 
+.kb-key.k-span-2 {
+  grid-column: span 2;
+}
+
+/* SA key: cyan->pink gradient (both themes; key-level spec) */
+.kb-key.k-sa-key {
+  background: var(--key-sa-bg);
+  color: var(--key-sa-fg);
+}
+
+.kb-key.k-sa-armed {
+  outline: 2px solid var(--accent-2);
+  outline-offset: -2px;
+  filter: brightness(1.15);
+}
+
+/* P/K/J while SA is armed */
+.kb-key.k-sa-target {
+  outline: 2px solid var(--accent-2);
+  outline-offset: -2px;
+}
+
+.kb-key.k-enter {
+  background: var(--key-enter-bg);
+  color: var(--key-enter-fg);
+}
+
+/* Layout toggle keys: fixed gradients per key, independent of app theme */
+.kb-key.k-toggle-sf6 {
+  background: linear-gradient(135deg, #b91c1c, #7f1d1d);
+  color: #fff7ed;
+}
+
+.kb-key.k-toggle-ggst {
+  background: linear-gradient(135deg, #0284c7, #0f172a);
+  color: #e0f2fe;
+}
+
 .kb-key.k-del {
   background: var(--key-del-bg);
   color: var(--key-del-fg);
@@ -1254,7 +1351,7 @@ button {
 
 .kb-key.k-j-active {
   background: var(--accent-2);
-  color: #111318;
+  color: #1c0f02;
 }
 
 .kb-key-sub {
@@ -1263,45 +1360,6 @@ button {
   font-weight: 700;
   opacity: 0.78;
   margin-top: 1px;
-}
-
-/* SA 1/2/3 Picker Overlay */
-.kb-sa-popover {
-  position: absolute;
-  inset: 0;
-  background: rgba(12, 16, 22, 0.88);
-  border-radius: var(--radius-md);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  z-index: 5;
-  padding: 12px;
-}
-
-.kb-sa-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.kb-sa-btns {
-  display: flex;
-  gap: 10px;
-  width: 100%;
-  max-width: 300px;
-}
-
-.kb-sa-btn {
-  flex: 1;
-  height: 58px;
-  border-radius: 12px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-family: var(--font-mono);
-  font-size: 18px;
-  font-weight: 800;
 }
 
 /* Cheat Sheet (Match Loading) View */
@@ -1643,7 +1701,7 @@ button {
   }
 
   .kb-grid {
-    grid-template-rows: repeat(5, 52px);
+    grid-template-rows: repeat(5, 56px);
   }
 
   .frame-header-row {
