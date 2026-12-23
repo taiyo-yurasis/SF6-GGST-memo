@@ -60,7 +60,7 @@ export function renderTodayModule({ game, combos, neutrals, matchups, datasetVer
                 <h3 class="memo-card-title">${esc(c.title)}</h3>
                 <div class="memo-meta" style="margin-top:5px">
                   <span class="badge badge-char">${esc(getCharShortJp(game, c.character))}</span>
-                  ${c.startup ? `<span class="badge badge-tag text-mono">発生${c.startup}F</span>` : ''}
+                  ${c.startup ? `<span class="badge badge-tag text-mono">発生${esc(c.startup)}F</span>` : ''}
                   ${renderMasteryBtn('combo', c.id, c.mastery)}
                   ${c.needsVerify ? '<span class="badge badge-verify">要再検証</span>' : ''}
                 </div>

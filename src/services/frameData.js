@@ -11,46 +11,114 @@ export const FRAME_CATEGORIES = [
   { key: 'common', label: 'common' },
 ];
 
-const BUNDLED_SF6_URL = './data/sf6-frame-data-2026-12-17.json';
-const BUNDLED_GGST_URL = './data/ggst-frame-data-2.04.json';
+// Bundled dataset identity. Bump the version here (and the JSON filename)
+// when shipping new bundled frame data: cached bundled copies with an older
+// version are then replaced automatically. User-imported datasets are never
+// overwritten by this mechanism.
+export const BUNDLED_FRAME_DATA = {
+  SF6: { version: '2026-12-17', url: './data/sf6-frame-data-2026-12-17.json' },
+  GGST: { version: '2.04', url: './data/ggst-frame-data-2.04.json' },
+};
+
+// Fastest grounded startup is 4F in SF6 and 5F in GGST, so the punish
+// threshold differs per game. Single source of truth for every view.
+export const PUNISH_THRESHOLDS = { SF6: -4, GGST: -5 };
+
+export function punishThreshold(game) {
+  return PUNISH_THRESHOLDS[game] ?? PUNISH_THRESHOLDS.SF6;
+}
+
+export function isPunishable(game, onBlock) {
+  return typeof onBlock === 'number' && onBlock <= punishThreshold(game);
+}
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function toStr(v) {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  return '';
+}
+
+/** Numeric frame fields are number|null, never raw strings (XSS / NaN guard). */
+function toNumberOrNull(v) {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normalizeMove(m) {
+  return {
+    name: toStr(m.name),
+    command: toStr(m.command),
+    category: toStr(m.category) || 'normal',
+    startup: toNumberOrNull(m.startup),
+    active: toNumberOrNull(m.active),
+    recovery: toNumberOrNull(m.recovery),
+    onHit: toNumberOrNull(m.onHit),
+    onBlock: toNumberOrNull(m.onBlock),
+    guard: toStr(m.guard),
+    notes: toStr(m.notes),
+    needsVerify: Boolean(m.needsVerify),
+  };
+}
 
 /**
- * Validate imported frame data array matching the common SF6/GGST schema.
+ * Validate a frame data array (common SF6/GGST schema). Every entry is
+ * checked: same game throughout, non-empty unique character names, moves
+ * arrays of objects. Throws Japanese messages on any problem.
  */
 export function validateFrameDataArray(parsed) {
   if (!Array.isArray(parsed) || parsed.length === 0) {
     throw new Error('配列形式のフレームデータJSONを指定してください。');
   }
-  const first = parsed[0];
-  if (!first || typeof first !== 'object' || !first.game || !first.character || !Array.isArray(first.moves)) {
-    throw new Error('スキーマが一致しません（game / version / character / moves が必要です）。');
-  }
-  const game = String(first.game).toUpperCase();
-  if (game !== 'SF6' && game !== 'GGST') {
-    throw new Error(`未対応のゲーム種別です: ${first.game}（SF6 または GGST）`);
-  }
-  const version = String(first.version || 'unknown');
+
+  let game = null;
+  let version = 'unknown';
+  const seenCharacters = new Set();
   let totalMoves = 0;
-  const normalized = parsed.map((entry) => {
-    const moves = Array.isArray(entry.moves) ? entry.moves : [];
+
+  const normalized = parsed.map((entry, i) => {
+    if (!isPlainObject(entry)) {
+      throw new Error(`${i + 1}件目のキャラデータがオブジェクト形式ではありません。`);
+    }
+    const entryGame = typeof entry.game === 'string' ? entry.game.toUpperCase() : '';
+    if (entryGame !== 'SF6' && entryGame !== 'GGST') {
+      throw new Error(`${i + 1}件目のゲーム種別が未対応です: ${toStr(entry.game) || '（なし）'}（SF6 または GGST）`);
+    }
+    if (game === null) {
+      game = entryGame;
+      version = toStr(entry.version) || 'unknown';
+    } else if (entryGame !== game) {
+      throw new Error(`SF6とGGSTのデータが混在しています（${i + 1}件目が${entryGame}）。ゲームごとに分けて取り込んでください。`);
+    }
+
+    const character = typeof entry.character === 'string' ? entry.character.trim() : '';
+    if (!character) {
+      throw new Error(`${i + 1}件目のキャラ名（character）が空です。`);
+    }
+    if (seenCharacters.has(character)) {
+      throw new Error(`キャラ「${character}」が重複しています。`);
+    }
+    seenCharacters.add(character);
+
+    if (!Array.isArray(entry.moves)) {
+      throw new Error(`「${character}」の技リスト（moves）が配列形式ではありません。`);
+    }
+    const moves = entry.moves.map((m, j) => {
+      if (!isPlainObject(m)) {
+        throw new Error(`「${character}」の${j + 1}件目の技データがオブジェクト形式ではありません。`);
+      }
+      return normalizeMove(m);
+    });
     totalMoves += moves.length;
+
     return {
       game,
-      version: String(entry.version || version),
-      character: String(entry.character),
-      moves: moves.map((m) => ({
-        name: String(m.name ?? ''),
-        command: m.command == null ? '' : String(m.command),
-        category: String(m.category || 'normal'),
-        startup: typeof m.startup === 'number' ? m.startup : null,
-        active: m.active ?? null,
-        recovery: m.recovery ?? null,
-        onHit: typeof m.onHit === 'number' ? m.onHit : null,
-        onBlock: typeof m.onBlock === 'number' ? m.onBlock : null,
-        guard: m.guard == null ? '' : String(m.guard),
-        notes: m.notes == null ? '' : String(m.notes),
-        needsVerify: Boolean(m.needsVerify),
-      })),
+      version: toStr(entry.version) || version,
+      character,
+      moves,
     };
   });
 
@@ -58,62 +126,111 @@ export function validateFrameDataArray(parsed) {
 }
 
 /**
- * Load dataset for a game (checks IndexedDB first; falls back to bundled JSON for SF6 & GGST).
+ * Re-validate a dataset read back from IndexedDB. Older cached records may
+ * contain un-normalized values, so they go through the same validation as
+ * imports before being rendered. Returns null when unusable.
  */
-export async function loadFrameDataset(game) {
-  const cached = await idbGetFrameDataset(game);
-  if (cached && Array.isArray(cached.characters) && cached.characters.length > 0) {
-    return cached;
-  }
-
-  const url = game === 'SF6' ? BUNDLED_SF6_URL : (game === 'GGST' ? BUNDLED_GGST_URL : null);
-  if (url) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`同梱の${game}フレームデータの読み込みに失敗しました`);
-    const json = await res.json();
-    const validated = validateFrameDataArray(json);
-    const record = {
+function normalizeCachedDataset(cached) {
+  if (!cached || !Array.isArray(cached.characters) || cached.characters.length === 0) return null;
+  try {
+    const validated = validateFrameDataArray(cached.characters);
+    return {
       ...validated,
-      updatedAt: new Date().toISOString(),
-      source: 'bundled',
+      // Keep the record-level version/source: per-entry versions in the
+      // cached copy may lag the dataset version used for staleness checks.
+      version: toStr(cached.version) || validated.version,
+      source: cached.source === 'imported' ? 'imported' : 'bundled',
+      updatedAt: toStr(cached.updatedAt),
     };
-    await idbPutFrameDataset(record);
-    return record;
+  } catch {
+    return null;
   }
+}
 
-  return null;
+async function fetchBundledDataset(game) {
+  const bundled = BUNDLED_FRAME_DATA[game];
+  const res = await fetch(bundled.url);
+  if (!res.ok) throw new Error(`同梱の${game}フレームデータの読み込みに失敗しました`);
+  const json = await res.json();
+  const validated = validateFrameDataArray(json);
+  return {
+    ...validated,
+    version: bundled.version,
+    updatedAt: new Date().toISOString(),
+    source: 'bundled',
+  };
 }
 
 /**
- * Save user-imported frame data JSON into IndexedDB.
+ * Load dataset for a game.
+ * - User-imported datasets are always kept as-is.
+ * - Bundled caches (including legacy records without `source`) are replaced
+ *   when their version differs from the bundled version.
+ * - `forceBundled` ignores the cache entirely (reset-to-bundled flow).
+ * Falls back to a stale cache when the bundled fetch fails (offline).
  */
-export async function importFrameDatasetJson(parsedJson) {
+export async function loadFrameDataset(game, { forceBundled = false } = {}) {
+  const cached = normalizeCachedDataset(await idbGetFrameDataset(game));
+
+  if (!forceBundled && cached) {
+    if (cached.source === 'imported') return cached;
+    if (cached.version === BUNDLED_FRAME_DATA[game]?.version) return cached;
+    // Stale bundled cache: fall through and refresh it below.
+  }
+
+  if (!BUNDLED_FRAME_DATA[game]) return cached;
+
+  try {
+    const record = await fetchBundledDataset(game);
+    await idbPutFrameDataset(record);
+    return record;
+  } catch (err) {
+    if (cached) return cached;
+    throw err;
+  }
+}
+
+/** Validate an import payload and build the record (does not persist yet). */
+export function prepareFrameDatasetImport(parsedJson) {
   const validated = validateFrameDataArray(parsedJson);
-  const record = {
+  return {
     ...validated,
     updatedAt: new Date().toISOString(),
     source: 'imported',
   };
-  await idbPutFrameDataset(record);
-  return record;
+}
+
+/** Persist a prepared record. Returns whether it was actually stored. */
+export async function saveFrameDatasetRecord(record) {
+  return idbPutFrameDataset(record);
 }
 
 /**
- * Filter moves with strict adherence to user spec:
- * - `onBlock: null` excluded from punish (`<= -4`) and plus (`>= 1`) filters
- * - `needsVerify: true` quick filter
- * - category filter
- * - text query across name, command, notes
+ * Save user-imported frame data JSON into IndexedDB.
+ * The returned record carries `persisted: false` when storage failed, so the
+ * caller must not claim success in that case.
  */
-export function filterMoves(moves, { category = 'all', quick = 'all', query = '' } = {}) {
+export async function importFrameDatasetJson(parsedJson) {
+  const record = prepareFrameDatasetImport(parsedJson);
+  const persisted = await saveFrameDatasetRecord(record);
+  return { ...record, persisted };
+}
+
+/**
+ * Filter moves:
+ * - punish quick filter uses the per-game threshold (SF6 ≤-4 / GGST ≤-5)
+ * - `onBlock: null` is excluded from punish and plus filters
+ * - text query across name, command, notes, guard
+ */
+export function filterMoves(moves, { game = 'SF6', category = 'all', quick = 'all', query = '' } = {}) {
   const q = query.trim().toLowerCase();
   return moves.filter((m) => {
     if (category !== 'all' && m.category !== category) return false;
 
     if (quick === 'punish') {
-      if (m.onBlock === null || m.onBlock === undefined || m.onBlock > -4) return false;
+      if (!isPunishable(game, m.onBlock)) return false;
     } else if (quick === 'plus') {
-      if (m.onBlock === null || m.onBlock === undefined || m.onBlock < 1) return false;
+      if (typeof m.onBlock !== 'number' || m.onBlock < 1) return false;
     } else if (quick === 'verify') {
       if (!m.needsVerify) return false;
     }
@@ -127,17 +244,62 @@ export function filterMoves(moves, { category = 'all', quick = 'all', query = ''
 }
 
 /**
- * Find punish candidates from frame data itself for the player's character
+ * Whether a move can be input from a standing, neutral state as a punish
+ * starter. Heuristics were checked against the bundled SF6/GGST datasets:
+ * air moves, chain/follow-up inputs (`>` / `~` / 2段目・派生), conditional
+ * variants (command starting with （…）, [強化版] style names, state suffixes
+ * like "DI 236K"), hold variants, stance/state moves (no guard attribute),
+ * command throws (guard=投, consistent with excluding normal throws), and
+ * 1-2F special-state moves (e.g. Potemkin F.D.B. reflect) are excluded.
+ * Charge inputs like [4]6S / [2]8MK and Nagoriyuki blood-level variants
+ * ("f.S Level 3", whose condition is shown in the command) are kept.
+ */
+export function isPunishStarterCandidate(m) {
+  if (!m || typeof m.startup !== 'number' || m.startup < 3) return false;
+  if (m.category === 'common' || m.category === 'throw') return false;
+  if (!m.guard || m.guard === '投') return false;
+
+  const command = m.command || '';
+  const name = m.name || '';
+  if (!command) return false;
+  if (command.startsWith('（') || command.startsWith('※')) return false;
+  if (command.includes('>') || command.includes('~')) return false;
+  if (command.includes('j.') || name.includes('空中') || name.startsWith('ジャンプ')) return false;
+  if (/^[[【]/.test(name)) return false;
+  if (/[2-9]段目|派生|追加攻撃|自動/.test(name)) return false;
+  // Counter/parry moves that only connect when the opponent attacks.
+  if (/当身(成立|時)/.test(`${name} ${m.notes || ''}`)) return false;
+  if (name.includes('ホールド') || name.includes('ジャスト') || command.includes('ホールド')) return false;
+  if (command.includes(':') || command.includes('!') || command.includes('{')) return false;
+  // Hold/stance notation, except charge inputs ([4]6, [2]8).
+  if (command.includes('[') && !/^\[[0-9]\][0-9]/.test(command)) return false;
+  // A space means a sequence/state condition, except blood-level variants.
+  if (command.includes(' ') && !/ Level (\d|BR)$/.test(command)) return false;
+  return true;
+}
+
+function starterDedupeKey(m) {
+  // Collapse variants of the same input (chain-combo duplicates are already
+  // excluded; this covers e.g. Nagoriyuki blood-level rows of one command).
+  return (m.command || '').replace(/ Level (\d|BR)$/, '');
+}
+
+/**
+ * Find punish starter candidates from the player's own frame data:
+ * standing moves fast enough for the gap, largest startup first.
  */
 export function findFramePunishStarters(playerMoves, blockAdv) {
   if (!Array.isArray(playerMoves) || typeof blockAdv !== 'number' || blockAdv >= 0) return [];
   const gap = Math.abs(blockAdv);
+  const seen = new Set();
   return playerMoves
-    .filter((m) => {
-      if (m.category === 'common' || m.category === 'throw') return false;
-      if (typeof m.startup !== 'number') return false;
-      return m.startup <= gap && m.startup >= 1;
-    })
+    .filter((m) => isPunishStarterCandidate(m) && m.startup <= gap)
     .sort((a, b) => b.startup - a.startup)
+    .filter((m) => {
+      const key = starterDedupeKey(m);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .slice(0, 6);
 }
