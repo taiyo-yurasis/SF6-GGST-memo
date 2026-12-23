@@ -1,0 +1,19 @@
+{
+  "name": "FG Lab — 格ゲー統合トレーニング・メモ",
+  "short_name": "FG Lab",
+  "description": "SF6 & GGST 統合トレーニング・コンボメモ・キャラ対策・フレーム表アプリ",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

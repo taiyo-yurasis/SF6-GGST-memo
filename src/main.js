@@ -1,0 +1,1156 @@
+import './style.css';
+import { createInitialState } from './data/seed.js';
+import { getMergedRoster, formatCharLabel, getCharShortJp } from './data/characters.js';
+import { loadLocalState, saveLocalState } from './services/storage.js';
+import { loadFrameDataset, importFrameDatasetJson } from './services/frameData.js';
+import {
+  downloadJsonFile,
+  createBackupPayload,
+  parseBackupPayload,
+  readFileAsJson,
+} from './services/exporter.js';
+import { createComboKeyboard } from './components/comboKeyboard.js';
+import { renderTodayModule } from './components/todayModule.js';
+import { renderComboModule } from './components/comboModule.js';
+import { renderNeutralModule, DISTANCE_OPTIONS } from './components/neutralModule.js';
+import { renderMatchupModule } from './components/matchupModule.js';
+import { renderFrameTableModule } from './components/frameTableModule.js';
+import { renderCheatSheetModule } from './components/cheatSheetModule.js';
+import {
+  esc,
+  uid,
+  MASTERY_OPTIONS,
+  nextMastery,
+  showToast,
+  debounce,
+  icons,
+} from './utils/dom.js';
+
+const TABS = [
+  { key: 'today', label: '今日', fullLabel: '今日やる', icon: icons.today },
+  { key: 'combos', label: 'コンボ', fullLabel: 'コンボメモ', icon: icons.combo },
+  { key: 'neutrals', label: '立回り', fullLabel: '立ち回り', icon: icons.neutral },
+  { key: 'matchups', label: '対策', fullLabel: 'キャラ対策', icon: icons.matchup },
+  { key: 'frames', label: 'F表', fullLabel: 'フレーム表', icon: icons.frames },
+  { key: 'cheat', label: 'カンペ', fullLabel: 'カンペ', icon: icons.cheat },
+];
+
+// App state
+const saved = loadLocalState();
+const state = saved && saved.settings ? saved : createInitialState();
+if (!state.settings.myChar) state.settings.myChar = { SF6: 'Ed', GGST: 'Sol Badguy' };
+if (!state.settings.opponentChar) state.settings.opponentChar = { SF6: 'Yasmine', GGST: 'Ky Kiske' };
+
+const ui = {
+  tab: 'frames',
+  datasets: { SF6: null, GGST: null },
+  expandedMoveKey: null,
+  comboFilters: { char: 'ALL', mastery: 'ALL', verifyOnly: false, query: '' },
+  neutralFilters: { char: 'ALL', distance: 'ALL', mastery: 'ALL', verifyOnly: false, query: '' },
+  matchupFilters: { opponent: 'ALL', mastery: 'ALL', verifyOnly: false, query: '' },
+  frameFilters: {
+    char: 'Ed',
+    charQuery: '',
+    charDropdownOpen: false,
+    category: 'all',
+    quick: 'all',
+    query: '',
+  },
+  modal: null,
+  activeKb: null,
+};
+
+function persist() {
+  saveLocalState(state);
+}
+
+function getGame() {
+  return state.settings.game === 'GGST' ? 'GGST' : 'SF6';
+}
+
+function getMyChar() {
+  const g = getGame();
+  return state.settings.myChar[g] || (g === 'SF6' ? 'Ed' : 'Sol Badguy');
+}
+
+function getOppChar() {
+  const g = getGame();
+  return state.settings.opponentChar[g] || (g === 'SF6' ? 'Yasmine' : 'Ky Kiske');
+}
+
+function getRoster() {
+  const g = getGame();
+  const frameChars = (ui.datasets[g]?.characters || []).map((c) => c.character);
+  return getMergedRoster(g, frameChars);
+}
+
+function applyTheme() {
+  const g = getGame();
+  document.documentElement.dataset.game = g;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', g === 'GGST' ? '#110d0e' : '#0c1016');
+}
+
+function destroyActiveKb() {
+  if (ui.activeKb) {
+    ui.activeKb.destroy();
+    ui.activeKb = null;
+  }
+}
+
+function renderShell() {
+  applyTheme();
+  const game = getGame();
+  const dataset = ui.datasets[game];
+  const myChar = getMyChar();
+  const verBadge = dataset ? `v${dataset.version}` : 'データ未読込';
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="header-inner">
+          <div class="brand">
+            <div class="brand-mark">FG</div>
+            <div class="brand-text-wrap">
+              <span>FG Lab</span>
+              <span class="brand-sub">${esc(game)} · ${esc(verBadge)}</span>
+            </div>
+          </div>
+
+          <div class="game-switcher" role="group" aria-label="ゲーム切替">
+            <button type="button" class="game-switch-btn ${game === 'SF6' ? 'active' : ''}" data-action="switch-game" data-game="SF6">SF6</button>
+            <button type="button" class="game-switch-btn ${game === 'GGST' ? 'active' : ''}" data-action="switch-game" data-game="GGST">GGST</button>
+          </div>
+
+          <div class="header-spacer"></div>
+
+          <button type="button" class="header-char-btn" data-action="open-settings" title="自キャラ・設定・バックアップ">
+            <span class="header-char-label">自:</span>
+            <span>${esc(getCharShortJp(game, myChar))}</span>
+          </button>
+
+          <button type="button" class="icon-btn" data-action="open-settings" aria-label="設定・インポート/エクスポート" title="設定・データ管理">
+            ${icons.settings()}
+          </button>
+        </div>
+
+        <nav class="desktop-nav" aria-label="メインナビゲーション">
+          ${TABS.map((t) => `
+            <button type="button" class="nav-tab ${ui.tab === t.key ? 'active' : ''}" data-action="go-tab" data-tab="${t.key}">
+              <span style="width:16px;height:16px;display:inline-flex">${t.icon()}</span>
+              <span>${esc(t.fullLabel)}</span>
+            </button>
+          `).join('')}
+        </nav>
+      </header>
+
+      <main class="app-main" id="main-content">
+        ${renderCurrentTab()}
+      </main>
+
+      <nav class="bottom-nav" aria-label="モバイルナビゲーション">
+        ${TABS.map((t) => `
+          <button type="button" class="bottom-nav-btn ${ui.tab === t.key ? 'active' : ''}" data-action="go-tab" data-tab="${t.key}">
+            ${t.icon()}
+            <span>${esc(t.label)}</span>
+          </button>
+        `).join('')}
+      </nav>
+    </div>
+
+    <div id="modal-root"></div>
+    <input type="file" id="hidden-frame-import" accept=".json,application/json" hidden />
+    <input type="file" id="hidden-backup-import" accept=".json,application/json" hidden />
+  `;
+
+  bindGlobalViewEvents();
+  bindTabEvents();
+}
+
+function renderCurrentTab() {
+  const game = getGame();
+  const roster = getRoster();
+  const dataset = ui.datasets[game];
+  const myChar = getMyChar();
+  const oppChar = getOppChar();
+
+  switch (ui.tab) {
+    case 'today':
+      return renderTodayModule({
+        game,
+        combos: state.combos,
+        neutrals: state.neutrals,
+        matchups: state.matchups,
+        datasetVersion: dataset?.version,
+      });
+    case 'combos':
+      return renderComboModule({
+        game,
+        combos: state.combos,
+        roster,
+        filters: ui.comboFilters,
+      });
+    case 'neutrals':
+      return renderNeutralModule({
+        game,
+        neutrals: state.neutrals,
+        roster,
+        filters: ui.neutralFilters,
+      });
+    case 'matchups':
+      return renderMatchupModule({
+        game,
+        matchups: state.matchups,
+        roster,
+        filters: ui.matchupFilters,
+      });
+    case 'frames':
+      return renderFrameTableModule({
+        game,
+        dataset,
+        myChar,
+        combos: state.combos,
+        filters: ui.frameFilters,
+        expandedMoveKey: ui.expandedMoveKey,
+      });
+    case 'cheat':
+      return renderCheatSheetModule({
+        game,
+        roster,
+        myChar,
+        oppChar,
+        combos: state.combos,
+        matchups: state.matchups,
+        dataset,
+      });
+    default:
+      return '';
+  }
+}
+
+function rerenderMainOnly() {
+  const main = document.getElementById('main-content');
+  if (!main) {
+    renderShell();
+    return;
+  }
+  main.innerHTML = renderCurrentTab();
+  bindTabEvents();
+}
+
+function getCollectionByType(type) {
+  if (type === 'combo') return state.combos;
+  if (type === 'neutral') return state.neutrals;
+  if (type === 'matchup') return state.matchups;
+  return null;
+}
+
+function bindGlobalViewEvents() {
+  const frameInput = document.getElementById('hidden-frame-import');
+  if (frameInput) {
+    frameInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const json = await readFileAsJson(file);
+        const record = await importFrameDatasetJson(json);
+        ui.datasets[record.game] = record;
+        state.settings.game = record.game;
+        if (record.characters.length > 0) {
+          ui.frameFilters.char = record.characters[0].character;
+          ui.frameFilters.charQuery = '';
+        }
+        persist();
+        showToast(`${record.game} (v${record.version}) ${record.characters.length}キャラ・${record.totalMoves}技を読み込みました`);
+        ui.tab = 'frames';
+        closeModal();
+        renderShell();
+      } catch (err) {
+        showToast(err.message || 'フレームデータの読み込みに失敗しました', 'error');
+      }
+    });
+  }
+
+  const backupInput = document.getElementById('hidden-backup-import');
+  if (backupInput) {
+    backupInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const json = await readFileAsJson(file);
+        const parsed = parseBackupPayload(json);
+        state.combos = parsed.combos;
+        state.neutrals = parsed.neutrals;
+        state.matchups = parsed.matchups;
+        if (parsed.settings) state.settings = { ...state.settings, ...parsed.settings };
+        persist();
+        showToast('バックアップを復元しました');
+        closeModal();
+        renderShell();
+      } catch (err) {
+        showToast(err.message || 'バックアップ復元に失敗しました', 'error');
+      }
+    });
+  }
+}
+
+function bindTabEvents() {
+  // Combo filters
+  const cChar = document.getElementById('combo-filter-char');
+  if (cChar) {
+    cChar.addEventListener('change', () => {
+      ui.comboFilters.char = cChar.value;
+      rerenderMainOnly();
+    });
+  }
+  const cQuery = document.getElementById('combo-filter-query');
+  if (cQuery) {
+    cQuery.addEventListener('input', debounce(() => {
+      ui.comboFilters.query = cQuery.value;
+      rerenderMainOnly();
+      const next = document.getElementById('combo-filter-query');
+      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+    }, 180));
+  }
+
+  // Neutral filters
+  const nChar = document.getElementById('neutral-filter-char');
+  if (nChar) {
+    nChar.addEventListener('change', () => {
+      ui.neutralFilters.char = nChar.value;
+      rerenderMainOnly();
+    });
+  }
+  const nQuery = document.getElementById('neutral-filter-query');
+  if (nQuery) {
+    nQuery.addEventListener('input', debounce(() => {
+      ui.neutralFilters.query = nQuery.value;
+      rerenderMainOnly();
+      const next = document.getElementById('neutral-filter-query');
+      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+    }, 180));
+  }
+
+  // Matchup filters
+  const mOpp = document.getElementById('matchup-filter-opp');
+  if (mOpp) {
+    mOpp.addEventListener('change', () => {
+      ui.matchupFilters.opponent = mOpp.value;
+      rerenderMainOnly();
+    });
+  }
+  const mQuery = document.getElementById('matchup-filter-query');
+  if (mQuery) {
+    mQuery.addEventListener('input', debounce(() => {
+      ui.matchupFilters.query = mQuery.value;
+      rerenderMainOnly();
+      const next = document.getElementById('matchup-filter-query');
+      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+    }, 180));
+  }
+
+  // Frame table controls
+  const fSearch = document.getElementById('frame-char-search');
+  if (fSearch) {
+    fSearch.addEventListener('focus', () => {
+      ui.frameFilters.charDropdownOpen = true;
+      document.getElementById('frame-char-dropdown')?.classList.remove('hidden');
+    });
+    fSearch.addEventListener('input', () => {
+      ui.frameFilters.charQuery = fSearch.value;
+      ui.frameFilters.charDropdownOpen = true;
+      const dd = document.getElementById('frame-char-dropdown');
+      const dataset = ui.datasets[getGame()];
+      if (dd && dataset) {
+        const game = getGame();
+        const matches = dataset.characters.filter((c) => {
+          const q = fSearch.value.trim().toLowerCase();
+          if (!q) return true;
+          const label = formatCharLabel(game, c.character).toLowerCase();
+          return c.character.toLowerCase().includes(q) || label.includes(q);
+        });
+        dd.classList.remove('hidden');
+        dd.innerHTML = matches.length === 0
+          ? `<div class="char-opt text-muted">該当キャラなし</div>`
+          : matches.map((c) => `
+              <button type="button" class="char-opt ${c.character === ui.frameFilters.char ? 'active' : ''}" data-frame-select-char="${esc(c.character)}">
+                <span>${esc(getCharShortJp(game, c.character))}</span>
+                <span class="char-opt-en">${esc(c.character)}</span>
+              </button>
+            `).join('');
+      }
+    });
+  }
+
+  const fSelect = document.getElementById('frame-char-select');
+  if (fSelect) {
+    fSelect.addEventListener('change', () => {
+      ui.frameFilters.char = fSelect.value;
+      ui.frameFilters.charQuery = '';
+      ui.frameFilters.charDropdownOpen = false;
+      ui.expandedMoveKey = null;
+      rerenderMainOnly();
+    });
+  }
+
+  const fMoveQ = document.getElementById('frame-move-query');
+  if (fMoveQ) {
+    fMoveQ.addEventListener('input', debounce(() => {
+      ui.frameFilters.query = fMoveQ.value;
+      ui.expandedMoveKey = null;
+      rerenderMainOnly();
+      const next = document.getElementById('frame-move-query');
+      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+    }, 180));
+  }
+
+  // Cheat sheet selectors
+  const csMy = document.getElementById('cheat-my-char');
+  if (csMy) {
+    csMy.addEventListener('change', () => {
+      state.settings.myChar[getGame()] = csMy.value;
+      persist();
+      renderShell();
+    });
+  }
+  const csOpp = document.getElementById('cheat-opp-char');
+  if (csOpp) {
+    csOpp.addEventListener('change', () => {
+      state.settings.opponentChar[getGame()] = csOpp.value;
+      persist();
+      rerenderMainOnly();
+    });
+  }
+}
+
+// Delegated click handler
+document.addEventListener('click', (e) => {
+  // Close frame char dropdown if clicking outside
+  if (!e.target.closest('.char-search-wrap')) {
+    const dd = document.getElementById('frame-char-dropdown');
+    if (dd && !dd.classList.contains('hidden')) {
+      dd.classList.add('hidden');
+      ui.frameFilters.charDropdownOpen = false;
+    }
+  }
+
+  // Frame char dropdown selection
+  const charOpt = e.target.closest('[data-frame-select-char]');
+  if (charOpt) {
+    ui.frameFilters.char = charOpt.dataset.frameSelectChar;
+    ui.frameFilters.charQuery = '';
+    ui.frameFilters.charDropdownOpen = false;
+    ui.expandedMoveKey = null;
+    rerenderMainOnly();
+    return;
+  }
+
+  // Filter chips
+  const cm = e.target.closest('[data-combo-mastery]');
+  if (cm) { ui.comboFilters.mastery = cm.dataset.comboMastery; rerenderMainOnly(); return; }
+  if (e.target.closest('[data-combo-verify]')) { ui.comboFilters.verifyOnly = !ui.comboFilters.verifyOnly; rerenderMainOnly(); return; }
+
+  const nd = e.target.closest('[data-neutral-dist]');
+  if (nd) { ui.neutralFilters.distance = nd.dataset.neutralDist; rerenderMainOnly(); return; }
+  const nm = e.target.closest('[data-neutral-mastery]');
+  if (nm) { ui.neutralFilters.mastery = nm.dataset.neutralMastery; rerenderMainOnly(); return; }
+  if (e.target.closest('[data-neutral-verify]')) { ui.neutralFilters.verifyOnly = !ui.neutralFilters.verifyOnly; rerenderMainOnly(); return; }
+
+  const mm = e.target.closest('[data-matchup-mastery]');
+  if (mm) { ui.matchupFilters.mastery = mm.dataset.matchupMastery; rerenderMainOnly(); return; }
+  if (e.target.closest('[data-matchup-verify]')) { ui.matchupFilters.verifyOnly = !ui.matchupFilters.verifyOnly; rerenderMainOnly(); return; }
+
+  const fq = e.target.closest('[data-frame-quick]');
+  if (fq) { ui.frameFilters.quick = fq.dataset.frameQuick; ui.expandedMoveKey = null; rerenderMainOnly(); return; }
+  const fc = e.target.closest('[data-frame-cat]');
+  if (fc) { ui.frameFilters.category = fc.dataset.frameCat; ui.expandedMoveKey = null; rerenderMainOnly(); return; }
+
+  // Action buttons
+  const actBtn = e.target.closest('[data-action]');
+  if (actBtn) {
+    const action = actBtn.dataset.action;
+
+    if (action === 'switch-game') {
+      const targetGame = actBtn.dataset.game;
+      if (targetGame === getGame()) return;
+      state.settings.game = targetGame;
+      ui.expandedMoveKey = null;
+      ui.frameFilters.charQuery = '';
+      ui.frameFilters.charDropdownOpen = false;
+      const ds = ui.datasets[targetGame];
+      if (ds?.characters?.length) {
+        ui.frameFilters.char = ds.characters[0].character;
+      }
+      persist();
+      renderShell();
+      showToast(`${targetGame} モードに切り替えました`);
+      return;
+    }
+
+    if (action === 'go-tab') {
+      ui.tab = actBtn.dataset.tab;
+      renderShell();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      return;
+    }
+
+    if (action === 'open-cheatsheet') {
+      const opp = actBtn.dataset.opp;
+      if (opp) state.settings.opponentChar[getGame()] = opp;
+      persist();
+      ui.tab = 'cheat';
+      renderShell();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      return;
+    }
+
+    if (action === 'toggle-pin') {
+      const list = getCollectionByType(actBtn.dataset.type);
+      const item = list?.find((x) => x.id === actBtn.dataset.id);
+      if (item) {
+        item.pinned = !item.pinned;
+        item.updatedAt = new Date().toISOString();
+        persist();
+        rerenderMainOnly();
+        showToast(item.pinned ? '今日やるリストにピン留めしました' : 'ピン留めを解除しました');
+      }
+      return;
+    }
+
+    if (action === 'cycle-mastery') {
+      const list = getCollectionByType(actBtn.dataset.type);
+      const item = list?.find((x) => x.id === actBtn.dataset.id);
+      if (item) {
+        item.mastery = nextMastery(item.mastery);
+        item.updatedAt = new Date().toISOString();
+        persist();
+        rerenderMainOnly();
+      }
+      return;
+    }
+
+    if (action === 'open-combo-modal') { openComboModal(null); return; }
+    if (action === 'edit-combo') {
+      const item = state.combos.find((x) => x.id === actBtn.dataset.id);
+      if (item) openComboModal(item);
+      return;
+    }
+
+    if (action === 'open-neutral-modal') { openNeutralModal(null); return; }
+    if (action === 'edit-neutral') {
+      const item = state.neutrals.find((x) => x.id === actBtn.dataset.id);
+      if (item) openNeutralModal(item);
+      return;
+    }
+
+    if (action === 'open-matchup-modal') {
+      openMatchupModal(null, actBtn.dataset.opp || null);
+      return;
+    }
+    if (action === 'edit-matchup') {
+      const item = state.matchups.find((x) => x.id === actBtn.dataset.id);
+      if (item) openMatchupModal(item);
+      return;
+    }
+
+    if (action === 'quick-add-punish') {
+      const opp = actBtn.dataset.opp;
+      const move = actBtn.dataset.move;
+      const gap = actBtn.dataset.gap;
+      const game = getGame();
+      const myChar = getMyChar();
+      const line = `・${move}（-${gap}F）: 発生${gap}F以下の技で確反`;
+      let mu = state.matchups.find((m) => m.game === game && m.opponent === opp && m.character === myChar);
+      if (mu) {
+        mu.punishMemo = mu.punishMemo ? `${mu.punishMemo}\n${line}` : line;
+        mu.updatedAt = new Date().toISOString();
+      } else {
+        mu = {
+          id: uid('mup'),
+          game,
+          character: myChar,
+          opponent: opp,
+          punishMemo: line,
+          gimmickMemo: '',
+          keyPoints: '',
+          tags: ['確反'],
+          mastery: 'unpracticed',
+          pinned: true,
+          needsVerify: false,
+          updatedAt: new Date().toISOString(),
+        };
+        state.matchups.unshift(mu);
+      }
+      persist();
+      showToast(`${getCharShortJp(game, opp)}対策メモに確反を追記しました`);
+      return;
+    }
+
+    if (action === 'open-settings') { openSettingsModal(); return; }
+    if (action === 'close-modal') { closeModal(); return; }
+    if (action === 'trigger-frame-import') {
+      document.getElementById('hidden-frame-import')?.click();
+      return;
+    }
+    if (action === 'trigger-backup-import') {
+      document.getElementById('hidden-backup-import')?.click();
+      return;
+    }
+    if (action === 'export-backup') {
+      const payload = createBackupPayload(state);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      downloadJsonFile(`fglab-backup-${dateStr}.json`, payload);
+      showToast('バックアップJSONを書き出しました');
+      return;
+    }
+  }
+
+  // Frame table row expand/collapse
+  const rowEl = e.target.closest('[data-frame-expand]');
+  if (rowEl && !e.target.closest('.frame-detail')) {
+    const key = rowEl.dataset.frameExpand;
+    ui.expandedMoveKey = ui.expandedMoveKey === key ? null : key;
+    rerenderMainOnly();
+  }
+});
+
+// =========================================================================
+// Modals
+// =========================================================================
+function closeModal() {
+  destroyActiveKb();
+  const root = document.getElementById('modal-root');
+  if (root) root.innerHTML = '';
+}
+
+function openComboModal(existing) {
+  destroyActiveKb();
+  const game = getGame();
+  const roster = getRoster();
+  const isEdit = Boolean(existing);
+
+  let routeTokens = existing ? [...(existing.tokens || [])] : [];
+  let routeRaw = existing?.raw || '';
+  let okiTokens = existing ? [...(existing.okiTokens || [])] : [];
+  let okiRaw = existing?.okiRaw || '';
+  let kbTarget = 'route'; // 'route' | 'oki'
+
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `
+    <div class="modal-backdrop" id="modal-backdrop">
+      <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="${isEdit ? 'コンボ編集' : '新規コンボ'}">
+        <div class="modal-head">
+          <h2 class="modal-title">${isEdit ? 'コンボ編集' : '新規コンボ'}（${esc(game)}）</h2>
+          <button type="button" class="icon-btn" data-action="close-modal" aria-label="閉じる">${icons.close()}</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label class="field-label" for="cmb-char">キャラ</label>
+              <select class="select" id="cmb-char">
+                ${roster.map((r) => `<option value="${esc(r.en)}" ${(existing?.character || getMyChar()) === r.en ? 'selected' : ''}>${esc(formatCharLabel(game, r.en))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="cmb-startup">始動発生 (F) <span class="text-muted">確反リンク用</span></label>
+              <input class="input text-mono" id="cmb-startup" type="number" min="1" max="99" placeholder="例: 4" value="${existing?.startup ?? ''}" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="cmb-title">タイトル</label>
+            <input class="input" id="cmb-title" type="text" placeholder="例: 4F最速確定反撃 / 中足DR運び" value="${esc(existing?.title || '')}" />
+          </div>
+
+          <div class="field-group">
+            <div class="field-label">
+              <span>入力対象</span>
+              <div class="seg-tabs">
+                <button type="button" class="seg-tab active" data-kb-target="route">コンボ本体</button>
+                <button type="button" class="seg-tab" data-kb-target="oki">起き攻め / セットプレイ</button>
+              </div>
+            </div>
+            <div id="kb-mount"></div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label class="field-label" for="cmb-mastery">習得ステータス</label>
+              <select class="select" id="cmb-mastery">
+                ${MASTERY_OPTIONS.map((m) => `<option value="${m.key}" ${(existing?.mastery || 'unpracticed') === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="cmb-tags">タグ（カンマ区切り）</label>
+              <input class="input" id="cmb-tags" type="text" placeholder="確反, 4F, DR" value="${esc((existing?.tags || []).join(', '))}" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="cmb-notes">補足メモ</label>
+            <textarea class="textarea" id="cmb-notes" style="min-height:64px" placeholder="距離・ダメージ・注意点など...">${esc(existing?.notes || '')}</textarea>
+          </div>
+
+          <div class="form-grid-2">
+            <label class="toggle-row">
+              <span style="font-size:13px;font-weight:700">今日やるピン留め</span>
+              <input class="switch-input" type="checkbox" id="cmb-pin" ${existing?.pinned ? 'checked' : ''} />
+            </label>
+            <label class="toggle-row">
+              <span style="font-size:13px;font-weight:700;color:var(--verify-fg)">要再検証</span>
+              <input class="switch-input" type="checkbox" id="cmb-verify" ${existing?.needsVerify ? 'checked' : ''} />
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          ${isEdit ? `<button type="button" class="btn btn-danger btn-sm" id="cmb-delete">削除</button>` : '<span></span>'}
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-secondary" data-action="close-modal">キャンセル</button>
+            <button type="button" class="btn btn-primary" id="cmb-save">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const mountKb = () => {
+    destroyActiveKb();
+    const mount = document.getElementById('kb-mount');
+    ui.activeKb = createComboKeyboard(mount, {
+      game,
+      initialTokens: kbTarget === 'route' ? routeTokens : okiTokens,
+      placeholder: kbTarget === 'route'
+        ? 'コンボを入力（▶で接続・トークンタップで位置移動）'
+        : '起き攻め・フレーム消費を ▶ 表記で入力',
+      onChange: (toks, raw) => {
+        if (kbTarget === 'route') { routeTokens = toks; routeRaw = raw; }
+        else { okiTokens = toks; okiRaw = raw; }
+      },
+    });
+  };
+  mountKb();
+
+  root.querySelectorAll('[data-kb-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTarget = btn.dataset.kbTarget;
+      if (nextTarget === kbTarget) return;
+      kbTarget = nextTarget;
+      root.querySelectorAll('[data-kb-target]').forEach((b) => b.classList.toggle('active', b === btn));
+      mountKb();
+    });
+  });
+
+  document.getElementById('cmb-save').addEventListener('click', () => {
+    const title = document.getElementById('cmb-title').value.trim();
+    const startupVal = document.getElementById('cmb-startup').value;
+    const startup = startupVal ? Number(startupVal) : null;
+    const tags = document.getElementById('cmb-tags').value.split(',').map((s) => s.trim()).filter(Boolean);
+
+    const record = {
+      id: existing?.id || uid('cmb'),
+      game,
+      character: document.getElementById('cmb-char').value,
+      title: title || (routeRaw ? routeRaw.slice(0, 28) : '無題コンボ'),
+      tokens: routeTokens,
+      raw: routeRaw,
+      okiTokens,
+      okiRaw,
+      startup: startup && startup > 0 ? startup : null,
+      tags,
+      mastery: document.getElementById('cmb-mastery').value,
+      pinned: document.getElementById('cmb-pin').checked,
+      needsVerify: document.getElementById('cmb-verify').checked,
+      notes: document.getElementById('cmb-notes').value.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isEdit) {
+      const idx = state.combos.findIndex((c) => c.id === existing.id);
+      if (idx >= 0) state.combos[idx] = record;
+    } else {
+      state.combos.unshift(record);
+    }
+    persist();
+    closeModal();
+    rerenderMainOnly();
+    showToast('コンボを保存しました');
+  });
+
+  const delBtn = document.getElementById('cmb-delete');
+  if (delBtn) {
+    delBtn.addEventListener('click', () => {
+      state.combos = state.combos.filter((c) => c.id !== existing.id);
+      persist();
+      closeModal();
+      rerenderMainOnly();
+      showToast('コンボを削除しました');
+    });
+  }
+
+  document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+    if (e.target.id === 'modal-backdrop') closeModal();
+  });
+}
+
+function openNeutralModal(existing) {
+  destroyActiveKb();
+  const game = getGame();
+  const roster = getRoster();
+  const isEdit = Boolean(existing);
+
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `
+    <div class="modal-backdrop" id="modal-backdrop">
+      <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="${isEdit ? '立ち回り編集' : '新規立ち回りメモ'}">
+        <div class="modal-head">
+          <h2 class="modal-title">${isEdit ? '立ち回りメモ編集' : '新規立ち回りメモ'}（${esc(game)}）</h2>
+          <button type="button" class="icon-btn" data-action="close-modal">${icons.close()}</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label class="field-label" for="ntl-char">キャラ</label>
+              <select class="select" id="ntl-char">
+                ${roster.map((r) => `<option value="${esc(r.en)}" ${(existing?.character || getMyChar()) === r.en ? 'selected' : ''}>${esc(formatCharLabel(game, r.en))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ntl-dist">距離</label>
+              <select class="select" id="ntl-dist">
+                ${DISTANCE_OPTIONS.map((d) => `<option value="${esc(d)}" ${(existing?.distance || '中距離') === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="ntl-title">タイトル</label>
+            <input class="input" id="ntl-title" type="text" placeholder="例: 中距離の差し返し基準" value="${esc(existing?.title || '')}" />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="ntl-body">内容（通常テキスト入力）</label>
+            <textarea class="textarea" id="ntl-body" style="min-height:140px" placeholder="意識すること、狙う技、注意点など...">${esc(existing?.body || '')}</textarea>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label class="field-label" for="ntl-mastery">習得ステータス</label>
+              <select class="select" id="ntl-mastery">
+                ${MASTERY_OPTIONS.map((m) => `<option value="${m.key}" ${(existing?.mastery || 'unpracticed') === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ntl-tags">タグ（カンマ区切り）</label>
+              <input class="input" id="ntl-tags" type="text" placeholder="牽制, 対空" value="${esc((existing?.tags || []).join(', '))}" />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <label class="toggle-row">
+              <span style="font-size:13px;font-weight:700">今日やるピン留め</span>
+              <input class="switch-input" type="checkbox" id="ntl-pin" ${existing?.pinned ? 'checked' : ''} />
+            </label>
+            <label class="toggle-row">
+              <span style="font-size:13px;font-weight:700;color:var(--verify-fg)">要再検証</span>
+              <input class="switch-input" type="checkbox" id="ntl-verify" ${existing?.needsVerify ? 'checked' : ''} />
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          ${isEdit ? `<button type="button" class="btn btn-danger btn-sm" id="ntl-delete">削除</button>` : '<span></span>'}
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-secondary" data-action="close-modal">キャンセル</button>
+            <button type="button" class="btn btn-primary" id="ntl-save">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('ntl-save').addEventListener('click', () => {
+    const title = document.getElementById('ntl-title').value.trim();
+    const record = {
+      id: existing?.id || uid('ntl'),
+      game,
+      character: document.getElementById('ntl-char').value,
+      distance: document.getElementById('ntl-dist').value,
+      title: title || '無題メモ',
+      body: document.getElementById('ntl-body').value.trim(),
+      tags: document.getElementById('ntl-tags').value.split(',').map((s) => s.trim()).filter(Boolean),
+      mastery: document.getElementById('ntl-mastery').value,
+      pinned: document.getElementById('ntl-pin').checked,
+      needsVerify: document.getElementById('ntl-verify').checked,
+      updatedAt: new Date().toISOString(),
+    };
+    if (isEdit) {
+      const idx = state.neutrals.findIndex((n) => n.id === existing.id);
+      if (idx >= 0) state.neutrals[idx] = record;
+    } else {
+      state.neutrals.unshift(record);
+    }
+    persist();
+    closeModal();
+    rerenderMainOnly();
+    showToast('立ち回りメモを保存しました');
+  });
+
+  const delBtn = document.getElementById('ntl-delete');
+  if (delBtn) {
+    delBtn.addEventListener('click', () => {
+      state.neutrals = state.neutrals.filter((n) => n.id !== existing.id);
+      persist();
+      closeModal();
+      rerenderMainOnly();
+      showToast('立ち回りメモを削除しました');
+    });
+  }
+
+  document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+    if (e.target.id === 'modal-backdrop') closeModal();
+  });
+}
+
+function openMatchupModal(existing, presetOpp = null) {
+  destroyActiveKb();
+  const game = getGame();
+  const roster = getRoster();
+  const isEdit = Boolean(existing);
+
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `
+    <div class="modal-backdrop" id="modal-backdrop">
+      <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="${isEdit ? 'キャラ対策編集' : '新規キャラ対策'}">
+        <div class="modal-head">
+          <h2 class="modal-title">${isEdit ? 'キャラ対策編集' : '新規キャラ対策'}（${esc(game)}）</h2>
+          <button type="button" class="icon-btn" data-action="close-modal">${icons.close()}</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label class="field-label" for="mup-char">自キャラ</label>
+              <select class="select" id="mup-char">
+                ${roster.map((r) => `<option value="${esc(r.en)}" ${(existing?.character || getMyChar()) === r.en ? 'selected' : ''}>${esc(formatCharLabel(game, r.en))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="mup-opp">相手キャラ</label>
+              <select class="select" id="mup-opp">
+                ${roster.map((r) => `<option value="${esc(r.en)}" ${(existing?.opponent || presetOpp || getOppChar()) === r.en ? 'selected' : ''}>${esc(formatCharLabel(game, r.en))}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="mup-key">要点メモ（カンペで大きく表示）</label>
+            <textarea class="textarea" id="mup-key" placeholder="この組み合わせで絶対に忘れないこと...">${esc(existing?.keyPoints || '')}</textarea>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="mup-punish">確定反撃メモ</label>
+            <textarea class="textarea" id="mup-punish" placeholder="ガード後に確定する技と返し方...">${esc(existing?.punishMemo || '')}</textarea>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="mup-gimmick">ぼったくり対策</label>
+            <textarea class="textarea" id="mup-gimmick" placeholder="割り込みポイント・見てから返せる連携など...">${esc(existing?.gimmickMemo || '')}</textarea>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label class="field-label" for="mup-mastery">習得ステータス</label>
+              <select class="select" id="mup-mastery">
+                ${MASTERY_OPTIONS.map((m) => `<option value="${m.key}" ${(existing?.mastery || 'unpracticed') === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="mup-tags">タグ（カンマ区切り）</label>
+              <input class="input" id="mup-tags" type="text" placeholder="要研究, ランクマ頻出" value="${esc((existing?.tags || []).join(', '))}" />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <label class="toggle-row">
+              <span style="font-size:13px;font-weight:700">今日やるピン留め</span>
+              <input class="switch-input" type="checkbox" id="mup-pin" ${existing?.pinned ? 'checked' : ''} />
+            </label>
+            <label class="toggle-row">
+              <span style="font-size:13px;font-weight:700;color:var(--verify-fg)">要再検証</span>
+              <input class="switch-input" type="checkbox" id="mup-verify" ${existing?.needsVerify ? 'checked' : ''} />
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          ${isEdit ? `<button type="button" class="btn btn-danger btn-sm" id="mup-delete">削除</button>` : '<span></span>'}
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-secondary" data-action="close-modal">キャンセル</button>
+            <button type="button" class="btn btn-primary" id="mup-save">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('mup-save').addEventListener('click', () => {
+    const record = {
+      id: existing?.id || uid('mup'),
+      game,
+      character: document.getElementById('mup-char').value,
+      opponent: document.getElementById('mup-opp').value,
+      keyPoints: document.getElementById('mup-key').value.trim(),
+      punishMemo: document.getElementById('mup-punish').value.trim(),
+      gimmickMemo: document.getElementById('mup-gimmick').value.trim(),
+      tags: document.getElementById('mup-tags').value.split(',').map((s) => s.trim()).filter(Boolean),
+      mastery: document.getElementById('mup-mastery').value,
+      pinned: document.getElementById('mup-pin').checked,
+      needsVerify: document.getElementById('mup-verify').checked,
+      updatedAt: new Date().toISOString(),
+    };
+    if (isEdit) {
+      const idx = state.matchups.findIndex((m) => m.id === existing.id);
+      if (idx >= 0) state.matchups[idx] = record;
+    } else {
+      state.matchups.unshift(record);
+    }
+    persist();
+    closeModal();
+    rerenderMainOnly();
+    showToast('キャラ対策メモを保存しました');
+  });
+
+  const delBtn = document.getElementById('mup-delete');
+  if (delBtn) {
+    delBtn.addEventListener('click', () => {
+      state.matchups = state.matchups.filter((m) => m.id !== existing.id);
+      persist();
+      closeModal();
+      rerenderMainOnly();
+      showToast('キャラ対策メモを削除しました');
+    });
+  }
+
+  document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+    if (e.target.id === 'modal-backdrop') closeModal();
+  });
+}
+
+function openSettingsModal() {
+  destroyActiveKb();
+  const game = getGame();
+  const roster = getRoster();
+  const sf6Ds = ui.datasets.SF6;
+  const ggstDs = ui.datasets.GGST;
+
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `
+    <div class="modal-backdrop" id="modal-backdrop">
+      <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="設定とデータ管理">
+        <div class="modal-head">
+          <h2 class="modal-title">設定・データ管理</h2>
+          <button type="button" class="icon-btn" data-action="close-modal">${icons.close()}</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="field-group">
+            <label class="field-label" for="set-my-char">メイン自キャラ（${esc(game)}）</label>
+            <select class="select" id="set-my-char">
+              ${roster.map((r) => `<option value="${esc(r.en)}" ${getMyChar() === r.en ? 'selected' : ''}>${esc(formatCharLabel(game, r.en))}</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="field-group">
+            <span class="field-label">フレームデータ読み込み状況（IndexedDB保存）</span>
+            <div class="oki-block">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong>SF6</strong>
+                ${sf6Ds
+                  ? `<span class="badge badge-ver">v${esc(sf6Ds.version)} (${sf6Ds.characters.length}キャラ / ${sf6Ds.totalMoves}技)</span>`
+                  : `<span class="badge badge-unpracticed">未読み込み</span>`}
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+                <strong>GGST</strong>
+                ${ggstDs
+                  ? `<span class="badge badge-ver">v${esc(ggstDs.version)} (${ggstDs.characters.length}キャラ / ${ggstDs.totalMoves}技)</span>`
+                  : `<span class="badge badge-unpracticed">未読み込み（Ver.2.04 JSON対応）</span>`}
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary" data-action="trigger-frame-import">フレームデータJSONを追加 / 更新インポート</button>
+            <span class="text-muted" style="font-size:11px">SF6 / GGST 共通スキーマのJSONファイルを読み込むと自動で切り替えて保存します。</span>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="field-group">
+            <span class="field-label">全メモ・設定・ピン留めのバックアップ</span>
+            <div class="form-grid-2">
+              <button type="button" class="btn btn-secondary" data-action="export-backup">JSONエクスポート</button>
+              <button type="button" class="btn btn-secondary" data-action="trigger-backup-import">JSONインポート</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <span class="text-muted text-mono" style="font-size:11px">FG Lab v1 · Local-first PWA</span>
+          <button type="button" class="btn btn-primary" id="set-done">完了</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('set-my-char').addEventListener('change', (e) => {
+    state.settings.myChar[game] = e.target.value;
+    persist();
+  });
+
+  document.getElementById('set-done').addEventListener('click', () => {
+    closeModal();
+    renderShell();
+  });
+
+  document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+    if (e.target.id === 'modal-backdrop') {
+      closeModal();
+      renderShell();
+    }
+  });
+}
+
+// =========================================================================
+// Bootstrap
+// =========================================================================
+async function bootstrap() {
+  renderShell();
+  try {
+    const [sf6, ggst] = await Promise.all([
+      loadFrameDataset('SF6'),
+      loadFrameDataset('GGST'),
+    ]);
+    ui.datasets.SF6 = sf6;
+    ui.datasets.GGST = ggst;
+    const activeDs = ui.datasets[getGame()];
+    if (activeDs?.characters?.length) {
+      // Keep default on Ed for SF6 if present so bilingual & punish demo feels natural
+      const hasEd = activeDs.characters.some((c) => c.character === 'Ed');
+      ui.frameFilters.char = (getGame() === 'SF6' && hasEd) ? 'Ed' : activeDs.characters[0].character;
+    }
+    renderShell();
+  } catch (err) {
+    showToast(err.message || 'フレームデータの初期化に失敗しました', 'error');
+  }
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+}
+
+bootstrap();
