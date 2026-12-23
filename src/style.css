@@ -1320,7 +1320,7 @@ button {
   filter: brightness(1.15);
 }
 
-/* P/K/J while SA is armed */
+/* 1/2/3 while SA is armed */
 .kb-key.k-sa-target {
   outline: 2px solid var(--accent-2);
   outline-offset: -2px;
@@ -1331,17 +1331,6 @@ button {
   color: var(--key-enter-fg);
 }
 
-/* Layout toggle keys: fixed gradients per key, independent of app theme */
-.kb-key.k-toggle-sf6 {
-  background: linear-gradient(135deg, #b91c1c, #7f1d1d);
-  color: #fff7ed;
-}
-
-.kb-key.k-toggle-ggst {
-  background: linear-gradient(135deg, #0284c7, #0f172a);
-  color: #e0f2fe;
-}
-
 .kb-key.k-del {
   background: var(--key-del-bg);
   color: var(--key-del-fg);
@@ -1349,9 +1338,11 @@ button {
   touch-action: pan-y; /* Allow horizontal swipe detection */
 }
 
+/* J modifier active: frame highlight only (same as SA-armed targets),
+   labels stay P/K/S/HS/D. */
 .kb-key.k-j-active {
-  background: var(--accent-2);
-  color: #1c0f02;
+  outline: 2px solid var(--accent-2);
+  outline-offset: -2px;
 }
 
 .kb-key-sub {

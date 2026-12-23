@@ -10,7 +10,7 @@ const STATE_TOKENS = new Set(['Ch', 'PCh', 'Cb', 'De.', 'de', 'CH', 'PC']);
 // System / drive tokens: single badge, never absorbed into a move.
 const SYS_TOKENS = new Set([
   'DI', 'DR', 'CDR', 'JC', 'DC', 'RC', 'RCC',
-  'WB', '投', '端', 'パリィ',
+  'WB', '投', '投げ', '端', 'パリィ',
 ]);
 const ATK_TOKENS = new Set([
   'LP', 'MP', 'HP', 'LK', 'MK', 'HK', 'PP', 'KK',

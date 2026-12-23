@@ -10,8 +10,8 @@ import {
 import { esc } from '../utils/dom.js';
 
 // Confirmed 6x5 layouts (Taiyo spec 2026-12-23). Rows must match exactly;
-// `span` is the column span (default 1). The SF6⇄/GGST⇄ key only switches
-// this keyboard's layout — colors always follow the app's current game theme.
+// `span` is the column span (default 1). The layout is fixed by the app's
+// game — there is no in-keyboard game toggle.
 export const SF6_KEYS = [
   // Row 1
   { id: 'Ch', label: 'Ch', kind: 'state' },
@@ -27,13 +27,13 @@ export const SF6_KEYS = [
   { id: '4', label: '4', kind: 'num' },
   { id: '5', label: '5', kind: 'num' },
   { id: '6', label: '6', kind: 'num' },
-  // Row 3 (while SA is armed, P/K/J show SA1/SA2/SA3 as sub-labels)
-  { id: 'P', label: 'P', kind: 'atk', saSub: 'SA1' },
-  { id: 'K', label: 'K', kind: 'atk', saSub: 'SA2' },
-  { id: 'J', label: 'J', kind: 'atk', saSub: 'SA3' },
-  { id: '1', label: '1', kind: 'num' },
-  { id: '2', label: '2', kind: 'num' },
-  { id: '3', label: '3', kind: 'num' },
+  // Row 3 (while SA is armed, 1/2/3 show SA1/SA2/SA3 as sub-labels)
+  { id: 'P', label: 'P', kind: 'atk' },
+  { id: 'K', label: 'K', kind: 'atk' },
+  { id: 'J', label: 'J', kind: 'atk' },
+  { id: '1', label: '1', kind: 'num', saSub: 'SA1' },
+  { id: '2', label: '2', kind: 'num', saSub: 'SA2' },
+  { id: '3', label: '3', kind: 'num', saSub: 'SA3' },
   // Row 4
   { id: 'DI', label: 'DI', kind: 'drive' },
   { id: 'DR', label: 'DR', kind: 'drive' },
@@ -41,7 +41,7 @@ export const SF6_KEYS = [
   { id: CONNECTOR, label: '▶', kind: 'conn', span: 2 },
   { id: 'DEL', label: '⌫', kind: 'del', action: 'del' },
   // Row 5
-  { id: 'TOGGLE', label: 'SF6⇄', sub: 'GGSTへ', kind: 'toggle-sf6', action: 'toggle-game' },
+  { id: '投げ', label: '投げ', kind: 'sys' },
   { id: 'SA', label: 'SA', sub: '→ 1/2/3', kind: 'sa', span: 2, action: 'sa-arm' },
   { id: 'Space', label: 'Space', kind: 'sys', action: 'space' },
   { id: 'Enter', label: 'Enter', kind: 'enter', span: 2, action: 'newline' },
@@ -55,14 +55,14 @@ export const GGST_KEYS = [
   { id: '7', label: '7', kind: 'num' },
   { id: '8', label: '8', kind: 'num' },
   { id: '9', label: '9', kind: 'num' },
-  // Row 2 (J active: JP/JK/JS)
+  // Row 2 (J active: inserts JP/JK/JS; key labels stay P/K/S, frame only)
   { id: 'P', label: 'P', jLabel: 'JP', kind: 'atk' },
   { id: 'K', label: 'K', jLabel: 'JK', kind: 'atk' },
   { id: 'S', label: 'S', jLabel: 'JS', kind: 'atk' },
   { id: '4', label: '4', kind: 'num' },
   { id: '5', label: '5', kind: 'num' },
   { id: '6', label: '6', kind: 'num' },
-  // Row 3 (J active: JHS/JD; AD has no J variant)
+  // Row 3 (J active: inserts JHS/JD; labels stay HS/D. AD has no J variant)
   { id: 'HS', label: 'HS', jLabel: 'JHS', kind: 'atk' },
   { id: 'D', label: 'D', jLabel: 'JD', kind: 'atk' },
   { id: 'AD', label: 'AD', kind: 'atk' },
@@ -77,17 +77,30 @@ export const GGST_KEYS = [
   { id: CONNECTOR, label: '▶', kind: 'conn' },
   { id: 'DEL', label: '⌫', kind: 'del', action: 'del' },
   // Row 5
-  { id: 'TOGGLE', label: 'GGST⇄', sub: 'SF6へ', kind: 'toggle-ggst', action: 'toggle-game' },
+  { id: '投げ', label: '投げ', kind: 'sys' },
   { id: 'RC', label: 'RC', kind: 'sys' },
   { id: 'RCC', label: 'RCC', kind: 'sys' },
   { id: 'Space', label: 'Space', kind: 'sys', action: 'space' },
   { id: 'Enter', label: 'Enter', kind: 'enter', span: 2, action: 'newline' },
 ];
 
+// While SA is armed, only the number keys 1/2/3 pick SA1/SA2/SA3.
+export const SA_ARM_MAP = { 1: 'SA1', 2: 'SA2', 3: 'SA3' };
+
+/**
+ * Label shown on a key. J-active attack keys keep their plain label
+ * (P/K/S/HS/D) and only get a frame highlight; the inserted token is
+ * still the J variant (see jLabel). Only the J key itself changes label
+ * when locked.
+ */
+export function getKeyDisplayLabel(key, { jLocked = false } = {}) {
+  if (key.action === 'j-mod' && jLocked) return 'J 🔒';
+  return key.label;
+}
+
 /**
  * Mount an interactive 6x5 combo keyboard instance inside `container`.
- * The initial layout follows the app's game; SF6⇄/GGST⇄ switches only the
- * keyboard layout (not the app theme or the combo's game attribute).
+ * The layout is fixed by the app's game.
  * Returns controller { getTokens, getRaw, setTokens, destroy }.
  */
 export function createComboKeyboard(container, {
@@ -96,7 +109,7 @@ export function createComboKeyboard(container, {
   placeholder = '下の6×5キーボードで入力（トークンタップで位置移動）',
   onChange = () => {},
 } = {}) {
-  let kbGame = game === 'GGST' ? 'GGST' : 'SF6';
+  const kbGame = game === 'GGST' ? 'GGST' : 'SF6';
   let tokens = Array.isArray(initialTokens) ? [...initialTokens] : [];
   let cursor = tokens.length;
   let saArmed = false;
@@ -221,18 +234,17 @@ export function createComboKeyboard(container, {
     const jActive = isJActive();
 
     const modeInfo = saArmed
-      ? '<span class="kb-mode-pill">SA待機中: P/1=SA1・K/2=SA2・J/3=SA3</span>'
+      ? '<span class="kb-mode-pill">SA待機中: 1=SA1・2=SA2・3=SA3</span>'
       : kbGame === 'GGST'
         ? (jLocked
-            ? '<span class="kb-mode-pill">Jロック中（JP/JK/JS/JHS/JD）</span>'
+            ? '<span class="kb-mode-pill">Jロック中</span>'
             : (jHeld
                 ? '<span class="kb-mode-pill">J一時ON</span>'
                 : '<span>J: 長押し一時 / ダブルタップ固定 ・ ⌫: 長押連消 / 左スワイプ1行消去</span>'))
-        : '<span>SA: タップ後にP/K/J（1/2/3） ・ ⌫: 長押連消 / 左スワイプ1行消去</span>';
+        : '<span>SA: タップ後に1/2/3 ・ ⌫: 長押連消 / 左スワイプ1行消去</span>';
 
     const gridHtml = keys.map((k) => {
-      let displayLabel = (jActive && k.jLabel) ? k.jLabel : k.label;
-      if (k.action === 'j-mod' && jLocked) displayLabel = 'J 🔒';
+      const displayLabel = getKeyDisplayLabel(k, { jLocked });
 
       const clsList = ['kb-key'];
       if (k.kind === 'num') clsList.push('k-num');
@@ -240,8 +252,6 @@ export function createComboKeyboard(container, {
       else if (k.kind === 'sa') clsList.push('k-sa-key');
       else if (k.kind === 'del') clsList.push('k-del');
       else if (k.kind === 'enter') clsList.push('k-enter');
-      else if (k.kind === 'toggle-sf6') clsList.push('k-toggle-sf6');
-      else if (k.kind === 'toggle-ggst') clsList.push('k-toggle-ggst');
       // state/atk/sys/drive all share the flat normal-key color.
 
       if (k.span && k.span > 1) clsList.push(`k-span-${k.span}`);
@@ -396,30 +406,19 @@ export function createComboKeyboard(container, {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
 
-        if (action === 'toggle-game') {
-          // Layout only: app theme and combo game attribute stay as-is.
-          kbGame = kbGame === 'SF6' ? 'GGST' : 'SF6';
-          saArmed = false;
-          jHeld = false;
-          jLocked = false;
-          lastJTap = 0;
-          render();
-          return;
-        }
-
         if (action === 'sa-arm') {
           saArmed = !saArmed;
           render();
           return;
         }
 
-        // SA armed: P/1 -> SA1, K/2 -> SA2, J/3 -> SA3.
-        // Any other key disarms and falls through to normal handling.
+        // SA armed: 1 -> SA1, 2 -> SA2, 3 -> SA3.
+        // Any other key (incl. P/K/J) disarms and falls through to
+        // normal handling.
         if (saArmed) {
-          const saMap = { P: 'SA1', 1: 'SA1', K: 'SA2', 2: 'SA2', J: 'SA3', 3: 'SA3' };
           saArmed = false;
-          if (saMap[keyId]) {
-            insertToken(saMap[keyId]);
+          if (SA_ARM_MAP[keyId]) {
+            insertToken(SA_ARM_MAP[keyId]);
             return;
           }
         }
