@@ -101,6 +101,16 @@ test('state and SA badge classes', () => {
   assert.match(html, /tok-badge is-sa">SA1</);
 });
 
+test('投げ is a single badge and is not absorbed into digit runs', () => {
+  assert.deepEqual(texts(['投げ']), ['投げ']);
+  assert.deepEqual(texts(['6', '投げ']), ['6', '投げ']);
+  assert.deepEqual(texts(['2', 'M', 'K', '▶', '投げ', '▶', '5', 'H', 'P']), ['2MK', '▶', '投げ', '▶', '5HP']);
+  const html = renderComboBadgesHtml(['投げ', '▶', '投'], '');
+  assert.match(html, /tok-badge is-sys">投げ</);
+  // Legacy 投 token still renders as its own badge.
+  assert.match(html, /tok-badge is-sys">投</);
+});
+
 test('space token breaks grouping and renders as a gap', async () => {
   const { serializeTokens } = await import('../src/utils/tokens.js');
   assert.deepEqual(texts(['2', 'M', 'K', ' ', '2', 'M', 'K']), ['2MK', ' ', '2MK']);

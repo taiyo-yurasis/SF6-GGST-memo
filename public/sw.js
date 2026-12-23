@@ -6,7 +6,7 @@
 // - Everything else same-origin (hashed assets, icons, manifest):
 //   stale-while-revalidate.
 
-const CACHE_NAME = 'fglab-cache-v5';
+const CACHE_NAME = 'fglab-cache-v6';
 const CORE_ASSETS = [
   './',
   './index.html',
