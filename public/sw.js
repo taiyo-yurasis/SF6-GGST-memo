@@ -1,9 +1,12 @@
-const CACHE_NAME = 'fglab-cache-v2';
+const CACHE_NAME = 'fglab-cache-v3';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './manifest.webmanifest',
+  './manifest.json',
   './icons/icon.svg',
+  './icons/apple-touch-icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
   './data/sf6-frame-data-2026-12-17.json',
   './data/ggst-frame-data-2.04.json',
 ];

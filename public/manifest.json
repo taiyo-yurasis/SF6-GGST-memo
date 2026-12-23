@@ -3,6 +3,7 @@
   "short_name": "FG Lab",
   "description": "SF6 & GGST 統合トレーニング・コンボメモ・キャラ対策・フレーム表アプリ",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0d1117",
@@ -10,10 +11,22 @@
   "lang": "ja",
   "icons": [
     {
-      "src": "./icons/icon.svg",
-      "sizes": "192x192 512x512",
-      "type": "image/svg+xml",
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ]
 }
