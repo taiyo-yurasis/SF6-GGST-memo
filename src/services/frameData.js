@@ -48,10 +48,33 @@ function toNumberOrNull(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-function normalizeMove(m) {
+/**
+ * GGST button notation: Dustloop-derived data writes the HS button as "H"
+ * (5H, 立ちH, （H）). Rewrite button-position H to HS for display.
+ * A button H is not part of an English word: it is neither preceded by a
+ * letter (other than H itself, for HH runs) nor followed by a lowercase
+ * letter or an uppercase letter other than H. That keeps Horn / Hammer /
+ * Hover Dash / Howling Metron / (HOLD) / (2-Hit) intact and makes the
+ * conversion idempotent on already-HS strings (蚊鉤（HS）, HSグレイヴリーパー).
+ * HH runs convert per button: 5HH -> 5HSHS, 6HHH -> 6HSHSHS.
+ */
+export function convertGgstHToHs(text) {
+  return text.replace(/H/g, (ch, offset, str) => {
+    const prev = offset > 0 ? str[offset - 1] : '';
+    const next = offset + 1 < str.length ? str[offset + 1] : '';
+    const prevIsLetter = /[A-GI-Za-z]/.test(prev);
+    const nextIsWordChar = /[a-zA-GI-Z]/.test(next);
+    return !prevIsLetter && !nextIsWordChar ? 'HS' : 'H';
+  });
+}
+
+function normalizeMove(m, game) {
+  const name = toStr(m.name);
+  const command = toStr(m.command);
   return {
-    name: toStr(m.name),
-    command: toStr(m.command),
+    // HS notation applies to GGST only; notes are never rewritten (HKD etc).
+    name: game === 'GGST' ? convertGgstHToHs(name) : name,
+    command: game === 'GGST' ? convertGgstHToHs(command) : command,
     category: toStr(m.category) || 'normal',
     startup: toNumberOrNull(m.startup),
     active: toNumberOrNull(m.active),
@@ -110,7 +133,7 @@ export function validateFrameDataArray(parsed) {
       if (!isPlainObject(m)) {
         throw new Error(`「${character}」の${j + 1}件目の技データがオブジェクト形式ではありません。`);
       }
-      return normalizeMove(m);
+      return normalizeMove(m, entryGame);
     });
     totalMoves += moves.length;
 
