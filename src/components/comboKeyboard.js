@@ -1,9 +1,9 @@
 import {
   CONNECTOR,
   NEWLINE,
-  getTokenClass,
+  groupTokens,
+  getGroupClass,
   serializeTokens,
-  splitTokensIntoLines,
   clearLineAtCursor,
 } from '../utils/tokens.js';
 import { esc } from '../utils/dom.js';
@@ -153,56 +153,59 @@ export function createComboKeyboard(container, {
     const preview = container.querySelector('.kb-preview');
     if (!preview) return;
 
-    const lines = splitTokensIntoLines(tokens);
-    const lineHtml = lines.map((lineItems, lineIdx) => {
-      // Find index where this line ends (index of '\n' or tokens.length)
-      let lineEndIndex = tokens.length;
-      if (lineItems.length > 0) {
-        const lastIdx = lineItems[lineItems.length - 1].index;
-        lineEndIndex = lastIdx + 1;
-      } else {
-        // empty line: compute exact index by counting newlines
-        let nlSeen = 0;
-        let idx = 0;
-        while (nlSeen < lineIdx && idx < tokens.length) {
-          if (tokens[idx] === NEWLINE) nlSeen++;
-          idx++;
-        }
-        lineEndIndex = idx;
+    const cursorHtml = '<span class="kb-cursor-char" aria-label="カーソル">_</span>';
+    const groups = groupTokens(tokens);
+
+    // Build lines of group badges. The cursor is a blinking "_" that sits
+    // between groups, at the end of an unfinished input, or inside a move
+    // badge when it falls between that group's tokens (e.g. [23_6HP]).
+    const lines = [{ start: 0, end: 0, parts: [] }];
+    const currentLine = () => lines[lines.length - 1];
+
+    for (const group of groups) {
+      if (group.type === 'newline') {
+        if (cursor === group.start) currentLine().parts.push(cursorHtml);
+        currentLine().end = group.start;
+        lines.push({ start: group.end, end: group.end, parts: [] });
+        continue;
       }
 
-      const lineStartIndex = lineItems.length > 0 ? lineItems[0].index : lineEndIndex;
-      const parts = [];
+      const line = currentLine();
+      line.end = group.end;
+      if (cursor === group.start) line.parts.push(cursorHtml);
 
-      if (lineItems.length === 0) {
-        if (cursor === lineEndIndex) {
-          parts.push('<span class="kb-cursor" aria-label="カーソル"></span>');
-        }
-        if (tokens.length === 0) {
-          parts.push(`<span class="text-muted" style="font-size:12px">${esc(placeholder)}</span>`);
-        }
+      if (group.type === 'connector') {
+        line.parts.push(
+          `<span class="kb-conn" data-kb-group-end="${group.end}" aria-hidden="true">▶</span>`
+        );
       } else {
-        for (const item of lineItems) {
-          if (cursor === item.index) {
-            parts.push('<span class="kb-cursor" aria-label="カーソル"></span>');
-          }
-          const cls = getTokenClass(item.token);
-          parts.push(
-            `<span class="kb-tok ${cls}" data-kb-tok-index="${item.index}">${esc(item.token)}</span>`
-          );
+        let inner;
+        if (cursor > group.start && cursor < group.end) {
+          const before = group.tokens.slice(0, cursor - group.start).join('');
+          const after = group.tokens.slice(cursor - group.start).join('');
+          inner = `${esc(before)}${cursorHtml}${esc(after)}`;
+        } else {
+          inner = esc(group.text);
         }
-        if (cursor === lineEndIndex) {
-          parts.push('<span class="kb-cursor" aria-label="カーソル"></span>');
-        }
+        line.parts.push(
+          `<span class="kb-tok ${getGroupClass(group)}" data-kb-group-end="${group.end}">${inner}</span>`
+        );
       }
+    }
 
-      return `<div class="kb-preview-line" data-kb-line-start="${lineStartIndex}" data-kb-line-end="${lineEndIndex}">${parts.join('')}</div>`;
-    });
+    if (cursor === tokens.length) currentLine().parts.push(cursorHtml);
+    if (tokens.length === 0) {
+      currentLine().parts.push(
+        `<span class="text-muted" style="font-size:12px">${esc(placeholder)}</span>`
+      );
+    }
 
-    preview.innerHTML = lineHtml.join('');
+    preview.innerHTML = lines
+      .map((line) => `<div class="kb-preview-line" data-kb-line-start="${line.start}" data-kb-line-end="${line.end}">${line.parts.join('')}</div>`)
+      .join('');
 
     // Keep cursor visible when adding many tokens
-    const curEl = preview.querySelector('.kb-cursor');
+    const curEl = preview.querySelector('.kb-cursor-char');
     if (curEl) {
       curEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
@@ -277,12 +280,10 @@ export function createComboKeyboard(container, {
     const preview = container.querySelector('.kb-preview');
     if (preview) {
       preview.addEventListener('click', (e) => {
-        const tokEl = e.target.closest('[data-kb-tok-index]');
-        if (tokEl) {
-          const idx = Number(tokEl.dataset.kbTokIndex);
-          const rect = tokEl.getBoundingClientRect();
-          // Tap left half -> before token, right half -> after token
-          cursor = e.clientX < rect.left + rect.width / 2 ? idx : idx + 1;
+        const groupEl = e.target.closest('[data-kb-group-end]');
+        if (groupEl) {
+          // Tapping a move badge moves the cursor to just after that move.
+          cursor = Number(groupEl.dataset.kbGroupEnd);
           renderPreview();
           return;
         }
@@ -340,20 +341,24 @@ export function createComboKeyboard(container, {
             clearCurrentLine();
           }
         });
-        const finishDel = (e) => {
-          if (delPointerId !== null && e.pointerId !== delPointerId) return;
+        // Only the pointer that started the press can finish it, and only
+        // pointerup deletes. pointerleave/pointercancel just cancel, so a
+        // pointerleave arriving after pointerup (or after a long-press
+        // repeat) can never delete an extra token.
+        const finishDel = (e, cancel = false) => {
+          if (delPointerId === null || e.pointerId !== delPointerId) return;
           btn.classList.remove('is-pressed');
           const hadInterval = Boolean(delInterval);
           clearDelTimers();
-          if (!delSwiped && !hadInterval) {
+          if (!cancel && !delSwiped && !hadInterval) {
             deleteOneToken();
           }
           delPointerId = null;
           delSwiped = false;
         };
-        btn.addEventListener('pointerup', finishDel);
-        btn.addEventListener('pointercancel', finishDel);
-        btn.addEventListener('pointerleave', finishDel);
+        btn.addEventListener('pointerup', (e) => finishDel(e));
+        btn.addEventListener('pointercancel', (e) => finishDel(e, true));
+        btn.addEventListener('pointerleave', (e) => finishDel(e, true));
         return;
       }
 

@@ -1,6 +1,7 @@
 import { esc, icons } from '../utils/dom.js';
 import { renderComboBadgesHtml } from '../utils/tokens.js';
 import { formatCharLabel, getCharShortJp } from '../data/characters.js';
+import { isPunishable } from '../services/frameData.js';
 
 export function renderCheatSheetModule({
   game,
@@ -23,7 +24,7 @@ export function renderCheatSheetModule({
   const oppEntry = dataset?.characters?.find((c) => c.character === oppChar) || null;
   const topPunishes = oppEntry
     ? (oppEntry.moves || [])
-        .filter((m) => typeof m.onBlock === 'number' && m.onBlock <= -4 && m.category !== 'sa')
+        .filter((m) => isPunishable(game, m.onBlock) && m.category !== 'sa')
         .sort((a, b) => a.onBlock - b.onBlock)
         .slice(0, 6)
     : [];
@@ -89,7 +90,7 @@ export function renderCheatSheetModule({
               <div style="font-size:15px;font-weight:700">${esc(m.name)}</div>
               <div class="text-mono" style="font-size:12px;color:var(--accent-2)">${m.command === '' ? '—（自動派生）' : esc(m.command)}</div>
             </div>
-            <span class="frame-block-badge is-punish" style="font-size:15px">${m.onBlock}</span>
+            <span class="frame-block-badge is-punish" style="font-size:15px">${esc(m.onBlock)}</span>
           </div>
         `).join('') : `<p class="text-muted">フレームデータ上の確反対象技がまだありません。</p>`}
       </section>
@@ -100,7 +101,7 @@ export function renderCheatSheetModule({
           <div class="cheat-item">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
               <strong style="font-size:15px">${esc(c.title)}</strong>
-              ${c.startup ? `<span class="badge badge-tag text-mono">発生${c.startup}F</span>` : ''}
+              ${c.startup ? `<span class="badge badge-tag text-mono">発生${esc(c.startup)}F</span>` : ''}
             </div>
             ${renderComboBadgesHtml(c.tokens, c.raw)}
           </div>

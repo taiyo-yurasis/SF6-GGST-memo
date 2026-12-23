@@ -1,6 +1,12 @@
 import { esc, icons } from '../utils/dom.js';
 import { renderComboBadgesHtml } from '../utils/tokens.js';
-import { FRAME_CATEGORIES, filterMoves, findFramePunishStarters } from '../services/frameData.js';
+import {
+  FRAME_CATEGORIES,
+  filterMoves,
+  findFramePunishStarters,
+  isPunishable,
+  punishThreshold,
+} from '../services/frameData.js';
 import { formatCharLabel, getCharShortJp, matchCharacterQuery } from '../data/characters.js';
 
 function formatSigned(v) {
@@ -12,19 +18,19 @@ function formatSigned(v) {
   return String(v);
 }
 
-function getBlockClass(v) {
-  if (v === null || v === undefined) return 'is-null';
+function getBlockClass(game, v) {
+  if (typeof v !== 'number') return 'is-null';
   if (v >= 1) return 'is-plus';
   if (v === 0) return 'is-even';
-  if (v <= -4) return 'is-punish';
+  if (isPunishable(game, v)) return 'is-punish';
   return 'is-safe';
 }
 
-function getBlockTextClass(v) {
-  if (v === null || v === undefined) return 'f-null';
+function getBlockTextClass(game, v) {
+  if (typeof v !== 'number') return 'f-null';
   if (v >= 1) return 'f-plus';
   if (v === 0) return 'f-even';
-  if (v <= -4) return 'f-punish';
+  if (isPunishable(game, v)) return 'f-punish';
   return 'f-safe';
 }
 
@@ -61,14 +67,15 @@ export function renderFrameTableModule({
 
   const allMoves = activeEntry.moves || [];
   const filteredMoves = filterMoves(allMoves, {
+    game,
     category: filters.category,
     quick: filters.quick,
     query: filters.query,
   });
 
   // Summary counts for active character
-  const punishCount = allMoves.filter((m) => m.onBlock !== null && m.onBlock <= -4).length;
-  const plusCount = allMoves.filter((m) => m.onBlock !== null && m.onBlock >= 1).length;
+  const punishCount = allMoves.filter((m) => isPunishable(game, m.onBlock)).length;
+  const plusCount = allMoves.filter((m) => typeof m.onBlock === 'number' && m.onBlock >= 1).length;
   const verifyCount = allMoves.filter((m) => m.needsVerify).length;
 
   // Bilingual character search matches
@@ -97,18 +104,18 @@ export function renderFrameTableModule({
         const cmdDisplay = m.command === ''
           ? `<span>—</span><span class="badge badge-auto">自動派生</span>`
           : `<span>${esc(m.command)}</span>`;
-        const bCls = getBlockClass(m.onBlock);
-        const bTxtCls = getBlockTextClass(m.onBlock);
+        const bCls = getBlockClass(game, m.onBlock);
+        const bTxtCls = getBlockTextClass(game, m.onBlock);
         const hTxtCls = m.onHit === null ? 'f-null' : (m.onHit >= 0 ? 'f-plus' : 'f-punish');
 
         let detailHtml = '';
         if (isExpanded) {
-          const isPunishable = typeof m.onBlock === 'number' && m.onBlock < 0;
-          const gap = isPunishable ? Math.abs(m.onBlock) : 0;
-          const linkedCombos = isPunishable
+          const punishable = isPunishable(game, m.onBlock);
+          const gap = punishable ? Math.abs(m.onBlock) : 0;
+          const linkedCombos = punishable
             ? myCombos.filter((c) => c.startup <= gap).sort((a, b) => b.startup - a.startup)
             : [];
-          const starterSuggestions = isPunishable && playerEntry
+          const starterSuggestions = punishable && playerEntry
             ? findFramePunishStarters(playerEntry.moves || [], m.onBlock)
             : [];
 
@@ -117,11 +124,11 @@ export function renderFrameTableModule({
               <div class="frame-nums" style="grid-template-columns:repeat(4, minmax(0,1fr))">
                 <div class="frame-cell"><span class="frame-cell-k">ガード属性</span><span class="frame-cell-v">${esc(m.guard || '—')}</span></div>
                 <div class="frame-cell"><span class="frame-cell-k">カテゴリ</span><span class="frame-cell-v">${esc(m.category)}</span></div>
-                <div class="frame-cell"><span class="frame-cell-k">発生</span><span class="frame-cell-v">${m.startup ?? '—'}</span></div>
-                <div class="frame-cell"><span class="frame-cell-k">硬直</span><span class="frame-cell-v">${m.recovery ?? '—'}</span></div>
+                <div class="frame-cell"><span class="frame-cell-k">発生</span><span class="frame-cell-v">${esc(m.startup ?? '—')}</span></div>
+                <div class="frame-cell"><span class="frame-cell-k">硬直</span><span class="frame-cell-v">${esc(m.recovery ?? '—')}</span></div>
               </div>
               ${m.notes ? `<div class="frame-notes-box"><strong>備考:</strong> ${esc(m.notes)}</div>` : `<div class="text-muted" style="font-size:12px">備考なし</div>`}
-              ${isPunishable ? `
+              ${punishable ? `
                 <div class="punish-link-box">
                   <div class="punish-link-title">
                     <span>⚡ ${esc(getCharShortJp(game, myChar))} の確反候補（-${gap}F → 発生 ${gap}F以下）</span>
@@ -133,7 +140,7 @@ export function renderFrameTableModule({
                           <div style="min-width:0;flex:1">
                             <div style="font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                               <span>${esc(c.title)}</span>
-                              <span class="badge badge-tag text-mono">発生${c.startup}F</span>
+                              <span class="badge badge-tag text-mono">発生${esc(c.startup)}F</span>
                             </div>
                             <div style="margin-top:4px">${renderComboBadgesHtml(c.tokens, c.raw)}</div>
                           </div>
@@ -146,7 +153,7 @@ export function renderFrameTableModule({
                     <div style="font-size:11px;color:var(--text-secondary)">
                       <strong>フレーム上の始動技候補（${esc(getCharShortJp(game, myChar))}）:</strong>
                       <div class="chip-scroll" style="margin-top:4px">
-                        ${starterSuggestions.map((s) => `<span class="badge badge-tag text-mono">${esc(s.command || s.name)} (${s.startup}F)</span>`).join('')}
+                        ${starterSuggestions.map((s) => `<span class="badge badge-tag text-mono">${esc(s.command || s.name)} (${esc(s.startup)}F)</span>`).join('')}
                       </div>
                     </div>
                   ` : ''}
@@ -170,25 +177,25 @@ export function renderFrameTableModule({
                     <span class="frame-cat-pill">${esc(m.category)}</span>
                   </div>
                 </div>
-                <span class="frame-block-badge frame-row-mobile-only ${bCls}">${formatSigned(m.onBlock)}</span>
+                <span class="frame-block-badge frame-row-mobile-only ${bCls}">${esc(formatSigned(m.onBlock))}</span>
               </div>
 
               <!-- Desktop inline numeric columns -->
-              <div class="frame-row-desktop-cells text-mono" style="text-align:center;font-weight:700">${m.startup ?? '—'}</div>
-              <div class="frame-row-desktop-cells text-mono" style="text-align:center">${m.active ?? '—'}</div>
-              <div class="frame-row-desktop-cells text-mono" style="text-align:center">${m.recovery ?? '—'}</div>
-              <div class="frame-row-desktop-cells text-mono ${hTxtCls}" style="text-align:center;font-weight:700">${formatSigned(m.onHit)}</div>
-              <div class="frame-row-desktop-cells" style="text-align:center"><span class="frame-block-badge ${bCls}">${formatSigned(m.onBlock)}</span></div>
+              <div class="frame-row-desktop-cells text-mono" style="text-align:center;font-weight:700">${esc(m.startup ?? '—')}</div>
+              <div class="frame-row-desktop-cells text-mono" style="text-align:center">${esc(m.active ?? '—')}</div>
+              <div class="frame-row-desktop-cells text-mono" style="text-align:center">${esc(m.recovery ?? '—')}</div>
+              <div class="frame-row-desktop-cells text-mono ${hTxtCls}" style="text-align:center;font-weight:700">${esc(formatSigned(m.onHit))}</div>
+              <div class="frame-row-desktop-cells" style="text-align:center"><span class="frame-block-badge ${bCls}">${esc(formatSigned(m.onBlock))}</span></div>
               <div class="frame-row-desktop-cells" style="text-align:center;font-size:12px;color:var(--text-secondary)">${esc(m.guard || '—')}</div>
             </div>
 
             <!-- Mobile numeric grid -->
             <div class="frame-nums frame-row-mobile-only">
-              <div class="frame-cell"><span class="frame-cell-k">発生</span><span class="frame-cell-v">${m.startup ?? '—'}</span></div>
-              <div class="frame-cell"><span class="frame-cell-k">持続</span><span class="frame-cell-v">${m.active ?? '—'}</span></div>
-              <div class="frame-cell"><span class="frame-cell-k">硬直</span><span class="frame-cell-v">${m.recovery ?? '—'}</span></div>
-              <div class="frame-cell"><span class="frame-cell-k">H</span><span class="frame-cell-v ${hTxtCls}">${formatSigned(m.onHit)}</span></div>
-              <div class="frame-cell"><span class="frame-cell-k">G</span><span class="frame-cell-v ${bTxtCls}">${formatSigned(m.onBlock)}</span></div>
+              <div class="frame-cell"><span class="frame-cell-k">発生</span><span class="frame-cell-v">${esc(m.startup ?? '—')}</span></div>
+              <div class="frame-cell"><span class="frame-cell-k">持続</span><span class="frame-cell-v">${esc(m.active ?? '—')}</span></div>
+              <div class="frame-cell"><span class="frame-cell-k">硬直</span><span class="frame-cell-v">${esc(m.recovery ?? '—')}</span></div>
+              <div class="frame-cell"><span class="frame-cell-k">H</span><span class="frame-cell-v ${hTxtCls}">${esc(formatSigned(m.onHit))}</span></div>
+              <div class="frame-cell"><span class="frame-cell-k">G</span><span class="frame-cell-v ${bTxtCls}">${esc(formatSigned(m.onBlock))}</span></div>
             </div>
 
             ${detailHtml}
@@ -203,7 +210,7 @@ export function renderFrameTableModule({
           ${esc(formatCharLabel(game, activeEntry.character))} フレーム表
           <span class="badge badge-ver">v${esc(dataset.version)}</span>
         </h1>
-        <p class="page-subtitle">全${chars.length}キャラ・${dataset.totalMoves}技 / タップで備考・確反コンボ候補を表示</p>
+        <p class="page-subtitle">全${chars.length}キャラ・${esc(dataset.totalMoves)}技 / タップで備考・確反コンボ候補を表示</p>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" data-action="open-cheatsheet" data-opp="${esc(activeEntry.character)}">${icons.cheat()} カンペで見る</button>
     </div>
@@ -244,7 +251,7 @@ export function renderFrameTableModule({
     <div class="frame-summary-strip">
       <div class="stat-tile">
         <div class="stat-val" style="color:var(--frame-punish-fg)">${punishCount}</div>
-        <div class="stat-lbl">確反あり (≤ -4)</div>
+        <div class="stat-lbl">確反あり (≤ ${punishThreshold(game)})</div>
       </div>
       <div class="stat-tile">
         <div class="stat-val" style="color:var(--frame-plus-fg)">${plusCount}</div>

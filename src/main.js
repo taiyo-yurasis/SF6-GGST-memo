@@ -1,8 +1,20 @@
 import './style.css';
 import { createInitialState } from './data/seed.js';
 import { getMergedRoster, formatCharLabel, getCharShortJp } from './data/characters.js';
-import { loadLocalState, saveLocalState } from './services/storage.js';
-import { loadFrameDataset, importFrameDatasetJson } from './services/frameData.js';
+import {
+  loadLocalState,
+  saveLocalState,
+  backupLocalState,
+  quarantineLocalState,
+  idbDeleteFrameDataset,
+  STATE_KEY,
+} from './services/storage.js';
+import {
+  loadFrameDataset,
+  prepareFrameDatasetImport,
+  saveFrameDatasetRecord,
+} from './services/frameData.js';
+import { normalizeState } from './services/stateData.js';
 import {
   downloadJsonFile,
   createBackupPayload,
@@ -35,11 +47,17 @@ const TABS = [
   { key: 'cheat', label: 'カンペ', fullLabel: 'カンペ', icon: icons.cheat },
 ];
 
-// App state
+// App state. Persisted state goes through the same normalization as backup
+// imports so a malformed saved payload cannot break rendering. Corrupt JSON
+// was already quarantined by loadLocalState; only a truly absent state seeds.
 const saved = loadLocalState();
-const state = saved && saved.settings ? saved : createInitialState();
-if (!state.settings.myChar) state.settings.myChar = { SF6: 'Ed', GGST: 'Sol Badguy' };
-if (!state.settings.opponentChar) state.settings.opponentChar = { SF6: 'Yasmine', GGST: 'Ky Kiske' };
+let state;
+try {
+  state = saved && typeof saved === 'object' ? normalizeState(saved) : createInitialState();
+} catch {
+  quarantineLocalState(saved);
+  state = createInitialState();
+}
 
 const ui = {
   tab: 'frames',
@@ -49,7 +67,9 @@ const ui = {
   neutralFilters: { char: 'ALL', distance: 'ALL', mastery: 'ALL', verifyOnly: false, query: '' },
   matchupFilters: { opponent: 'ALL', mastery: 'ALL', verifyOnly: false, query: '' },
   frameFilters: {
-    char: 'Ed',
+    // Viewed character is kept per game; initial value is the player's own
+    // character for that game (validated against the dataset on load).
+    charByGame: { SF6: state.settings.myChar.SF6, GGST: state.settings.myChar.GGST },
     charQuery: '',
     charDropdownOpen: false,
     category: 'all',
@@ -60,9 +80,56 @@ const ui = {
   activeKb: null,
 };
 
-function persist() {
-  saveLocalState(state);
+let pendingExternalState = null;
+
+function isModalOpen() {
+  return (document.getElementById('modal-root')?.childElementCount || 0) > 0;
 }
+
+/**
+ * Persist state. Returns success; on failure shows an error toast so callers
+ * can suppress their success toast. Any local write supersedes a held
+ * cross-tab update, which is therefore discarded here.
+ */
+function persist() {
+  pendingExternalState = null;
+  const ok = saveLocalState(state);
+  if (!ok) {
+    showToast('保存に失敗しました（容量不足の可能性があります）。バックアップJSONを書き出してください。', 'error');
+  }
+  return ok;
+}
+
+function applyExternalState(next) {
+  state.settings = next.settings;
+  state.combos = next.combos;
+  state.neutrals = next.neutrals;
+  state.matchups = next.matchups;
+  ui.comboFilters.char = 'ALL';
+  ui.neutralFilters.char = 'ALL';
+  ui.matchupFilters.opponent = 'ALL';
+  ui.expandedMoveKey = null;
+  renderShell();
+  showToast('他のタブでの変更を反映しました');
+}
+
+// Cross-tab sync: adopt other tabs' saves instead of overwriting them with
+// this tab's stale copy. While a modal is open the update is held and
+// applied on close, unless this tab saves first (see persist()).
+window.addEventListener('storage', (e) => {
+  if (e.key !== STATE_KEY || !e.newValue) return;
+  let next;
+  try {
+    next = normalizeState(JSON.parse(e.newValue));
+  } catch {
+    return;
+  }
+  if (isModalOpen()) {
+    pendingExternalState = next;
+  } else {
+    applyExternalState(next);
+  }
+});
 
 function getGame() {
   return state.settings.game === 'GGST' ? 'GGST' : 'SF6';
@@ -211,7 +278,7 @@ function renderCurrentTab() {
         dataset,
         myChar,
         combos: state.combos,
-        filters: ui.frameFilters,
+        filters: { ...ui.frameFilters, char: ui.frameFilters.charByGame[game] },
         expandedMoveKey: ui.expandedMoveKey,
       });
     case 'cheat':
@@ -255,15 +322,29 @@ function bindGlobalViewEvents() {
       if (!file) return;
       try {
         const json = await readFileAsJson(file);
-        const record = await importFrameDatasetJson(json);
+        const record = prepareFrameDatasetImport(json);
+        const existing = ui.datasets[record.game];
+        const ok = window.confirm(
+          `${record.game} フレームデータ（v${record.version}、${record.characters.length}キャラ・${record.totalMoves}技）を取り込みますか？\n` +
+          (existing
+            ? `現在の${record.game}データ（v${existing.version}、${existing.source === 'imported' ? 'インポート' : '同梱'}）は置き換えられます。`
+            : 'このゲームのデータとして保存されます。')
+        );
+        if (!ok) return;
+        const persisted = await saveFrameDatasetRecord(record);
         ui.datasets[record.game] = record;
         state.settings.game = record.game;
-        if (record.characters.length > 0) {
-          ui.frameFilters.char = record.characters[0].character;
-          ui.frameFilters.charQuery = '';
+        const myChar = state.settings.myChar[record.game];
+        ui.frameFilters.charByGame[record.game] = record.characters.some((c) => c.character === myChar)
+          ? myChar
+          : record.characters[0].character;
+        ui.frameFilters.charQuery = '';
+        const settingsSaved = persist();
+        if (!persisted) {
+          showToast('フレームデータを読み込みましたが保存できませんでした。再読み込みすると元に戻ります。', 'error');
+        } else if (settingsSaved) {
+          showToast(`${record.game} (v${record.version}) ${record.characters.length}キャラ・${record.totalMoves}技を読み込みました`);
         }
-        persist();
-        showToast(`${record.game} (v${record.version}) ${record.characters.length}キャラ・${record.totalMoves}技を読み込みました`);
         ui.tab = 'frames';
         closeModal();
         renderShell();
@@ -282,12 +363,30 @@ function bindGlobalViewEvents() {
       try {
         const json = await readFileAsJson(file);
         const parsed = parseBackupPayload(json);
+        const exportedLabel = parsed.exportedAt
+          ? new Date(parsed.exportedAt).toLocaleString('ja-JP')
+          : '不明';
+        const ok = window.confirm(
+          'バックアップを復元すると現在のメモはすべて置き換えられます。\n' +
+          `復元内容: コンボ${parsed.combos.length}件 / 立ち回り${parsed.neutrals.length}件 / キャラ対策${parsed.matchups.length}件\n` +
+          `書き出し日時: ${exportedLabel}\n` +
+          `現在の内容: コンボ${state.combos.length}件 / 立ち回り${state.neutrals.length}件 / キャラ対策${state.matchups.length}件\n` +
+          'よろしいですか？（復元前の状態は自動で退避されます）'
+        );
+        if (!ok) return;
+        if (!backupLocalState(state)) {
+          showToast('復元前の退避に失敗したため、復元を中止しました。', 'error');
+          return;
+        }
+        state.settings = parsed.settings;
         state.combos = parsed.combos;
         state.neutrals = parsed.neutrals;
         state.matchups = parsed.matchups;
-        if (parsed.settings) state.settings = { ...state.settings, ...parsed.settings };
-        persist();
-        showToast('バックアップを復元しました');
+        ui.comboFilters.char = 'ALL';
+        ui.neutralFilters.char = 'ALL';
+        ui.matchupFilters.opponent = 'ALL';
+        const savedOk = persist();
+        if (savedOk) showToast('バックアップを復元しました');
         closeModal();
         renderShell();
       } catch (err) {
@@ -376,7 +475,7 @@ function bindTabEvents() {
         dd.innerHTML = matches.length === 0
           ? `<div class="char-opt text-muted">該当キャラなし</div>`
           : matches.map((c) => `
-              <button type="button" class="char-opt ${c.character === ui.frameFilters.char ? 'active' : ''}" data-frame-select-char="${esc(c.character)}">
+              <button type="button" class="char-opt ${c.character === ui.frameFilters.charByGame[game] ? 'active' : ''}" data-frame-select-char="${esc(c.character)}">
                 <span>${esc(getCharShortJp(game, c.character))}</span>
                 <span class="char-opt-en">${esc(c.character)}</span>
               </button>
@@ -388,7 +487,7 @@ function bindTabEvents() {
   const fSelect = document.getElementById('frame-char-select');
   if (fSelect) {
     fSelect.addEventListener('change', () => {
-      ui.frameFilters.char = fSelect.value;
+      ui.frameFilters.charByGame[getGame()] = fSelect.value;
       ui.frameFilters.charQuery = '';
       ui.frameFilters.charDropdownOpen = false;
       ui.expandedMoveKey = null;
@@ -440,7 +539,7 @@ document.addEventListener('click', (e) => {
   // Frame char dropdown selection
   const charOpt = e.target.closest('[data-frame-select-char]');
   if (charOpt) {
-    ui.frameFilters.char = charOpt.dataset.frameSelectChar;
+    ui.frameFilters.charByGame[getGame()] = charOpt.dataset.frameSelectChar;
     ui.frameFilters.charQuery = '';
     ui.frameFilters.charDropdownOpen = false;
     ui.expandedMoveKey = null;
@@ -480,10 +579,11 @@ document.addEventListener('click', (e) => {
       ui.expandedMoveKey = null;
       ui.frameFilters.charQuery = '';
       ui.frameFilters.charDropdownOpen = false;
-      const ds = ui.datasets[targetGame];
-      if (ds?.characters?.length) {
-        ui.frameFilters.char = ds.characters[0].character;
-      }
+      // Character filters belong to the previous game's roster; the viewed
+      // frame-table character is kept per game in charByGame.
+      ui.comboFilters.char = 'ALL';
+      ui.neutralFilters.char = 'ALL';
+      ui.matchupFilters.opponent = 'ALL';
       persist();
       renderShell();
       showToast(`${targetGame} モードに切り替えました`);
@@ -513,9 +613,9 @@ document.addEventListener('click', (e) => {
       if (item) {
         item.pinned = !item.pinned;
         item.updatedAt = new Date().toISOString();
-        persist();
+        const savedOk = persist();
         rerenderMainOnly();
-        showToast(item.pinned ? '今日やるリストにピン留めしました' : 'ピン留めを解除しました');
+        if (savedOk) showToast(item.pinned ? '今日やるリストにピン留めしました' : 'ピン留めを解除しました');
       }
       return;
     }
@@ -584,8 +684,7 @@ document.addEventListener('click', (e) => {
         };
         state.matchups.unshift(mu);
       }
-      persist();
-      showToast(`${getCharShortJp(game, opp)}対策メモに確反を追記しました`);
+      if (persist()) showToast(`${getCharShortJp(game, opp)}対策メモに確反を追記しました`);
       return;
     }
 
@@ -597,6 +696,10 @@ document.addEventListener('click', (e) => {
     }
     if (action === 'trigger-backup-import') {
       document.getElementById('hidden-backup-import')?.click();
+      return;
+    }
+    if (action === 'reset-bundled-frames') {
+      void resetToBundledFrames();
       return;
     }
     if (action === 'export-backup') {
@@ -624,6 +727,11 @@ function closeModal() {
   destroyActiveKb();
   const root = document.getElementById('modal-root');
   if (root) root.innerHTML = '';
+  if (pendingExternalState) {
+    const next = pendingExternalState;
+    pendingExternalState = null;
+    applyExternalState(next);
+  }
 }
 
 function openComboModal(existing) {
@@ -657,7 +765,7 @@ function openComboModal(existing) {
             </div>
             <div class="field-group">
               <label class="field-label" for="cmb-startup">始動発生 (F) <span class="text-muted">確反リンク用</span></label>
-              <input class="input text-mono" id="cmb-startup" type="number" min="1" max="99" placeholder="例: 4" value="${existing?.startup ?? ''}" />
+              <input class="input text-mono" id="cmb-startup" type="number" min="1" max="99" placeholder="例: 4" value="${esc(existing?.startup ?? '')}" />
             </div>
           </div>
 
@@ -775,20 +883,22 @@ function openComboModal(existing) {
     } else {
       state.combos.unshift(record);
     }
-    persist();
+    const savedOk = persist();
     closeModal();
     rerenderMainOnly();
-    showToast('コンボを保存しました');
+    if (savedOk) showToast('コンボを保存しました');
   });
 
   const delBtn = document.getElementById('cmb-delete');
   if (delBtn) {
     delBtn.addEventListener('click', () => {
-      state.combos = state.combos.filter((c) => c.id !== existing.id);
-      persist();
+      const name = existing.title || 'コンボ';
+      if (!window.confirm(`「${name}」を削除しますか？この操作は取り消せません。`)) return;
+      state.combos = state.combos.filter((x) => x.id !== existing.id);
+      const savedOk = persist();
       closeModal();
       rerenderMainOnly();
-      showToast('コンボを削除しました');
+      if (savedOk) showToast('コンボを削除しました');
     });
   }
 
@@ -895,20 +1005,22 @@ function openNeutralModal(existing) {
     } else {
       state.neutrals.unshift(record);
     }
-    persist();
+    const savedOk = persist();
     closeModal();
     rerenderMainOnly();
-    showToast('立ち回りメモを保存しました');
+    if (savedOk) showToast('立ち回りメモを保存しました');
   });
 
   const delBtn = document.getElementById('ntl-delete');
   if (delBtn) {
     delBtn.addEventListener('click', () => {
-      state.neutrals = state.neutrals.filter((n) => n.id !== existing.id);
-      persist();
+      const name = existing.title || '立ち回りメモ';
+      if (!window.confirm(`「${name}」を削除しますか？この操作は取り消せません。`)) return;
+      state.neutrals = state.neutrals.filter((x) => x.id !== existing.id);
+      const savedOk = persist();
       closeModal();
       rerenderMainOnly();
-      showToast('立ち回りメモを削除しました');
+      if (savedOk) showToast('立ち回りメモを削除しました');
     });
   }
 
@@ -1020,20 +1132,22 @@ function openMatchupModal(existing, presetOpp = null) {
     } else {
       state.matchups.unshift(record);
     }
-    persist();
+    const savedOk = persist();
     closeModal();
     rerenderMainOnly();
-    showToast('キャラ対策メモを保存しました');
+    if (savedOk) showToast('キャラ対策メモを保存しました');
   });
 
   const delBtn = document.getElementById('mup-delete');
   if (delBtn) {
     delBtn.addEventListener('click', () => {
-      state.matchups = state.matchups.filter((m) => m.id !== existing.id);
-      persist();
+      const name = existing.title || 'キャラ対策メモ';
+      if (!window.confirm(`「${name}」を削除しますか？この操作は取り消せません。`)) return;
+      state.matchups = state.matchups.filter((x) => x.id !== existing.id);
+      const savedOk = persist();
       closeModal();
       rerenderMainOnly();
-      showToast('キャラ対策メモを削除しました');
+      if (savedOk) showToast('キャラ対策メモを削除しました');
     });
   }
 
@@ -1074,18 +1188,20 @@ function openSettingsModal() {
               <div style="display:flex;justify-content:space-between;align-items:center">
                 <strong>SF6</strong>
                 ${sf6Ds
-                  ? `<span class="badge badge-ver">v${esc(sf6Ds.version)} (${sf6Ds.characters.length}キャラ / ${sf6Ds.totalMoves}技)</span>`
+                  ? `<span class="badge badge-ver">v${esc(sf6Ds.version)} (${sf6Ds.characters.length}キャラ / ${esc(sf6Ds.totalMoves)}技・${sf6Ds.source === 'imported' ? 'インポート' : '同梱'})</span>`
                   : `<span class="badge badge-unpracticed">未読み込み</span>`}
               </div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
                 <strong>GGST</strong>
                 ${ggstDs
-                  ? `<span class="badge badge-ver">v${esc(ggstDs.version)} (${ggstDs.characters.length}キャラ / ${ggstDs.totalMoves}技)</span>`
+                  ? `<span class="badge badge-ver">v${esc(ggstDs.version)} (${ggstDs.characters.length}キャラ / ${esc(ggstDs.totalMoves)}技・${ggstDs.source === 'imported' ? 'インポート' : '同梱'})</span>`
                   : `<span class="badge badge-unpracticed">未読み込み（Ver.2.04 JSON対応）</span>`}
               </div>
             </div>
             <button type="button" class="btn btn-primary" data-action="trigger-frame-import">フレームデータJSONを追加 / 更新インポート</button>
-            <span class="text-muted" style="font-size:11px">SF6 / GGST 共通スキーマのJSONファイルを読み込むと自動で切り替えて保存します。</span>
+            <span class="text-muted" style="font-size:11px">SF6 / GGST 共通スキーマのJSONファイルを読み込むと自動で切り替えて保存します。インポートしたデータは自動更新で上書きされません。</span>
+            <button type="button" class="btn btn-secondary" data-action="reset-bundled-frames">同梱フレームデータに戻す</button>
+            <span class="text-muted" style="font-size:11px">インポートしたフレームデータを削除し、SF6 / GGST とも同梱データを読み直します。</span>
           </div>
 
           <div class="divider"></div>
@@ -1125,28 +1241,60 @@ function openSettingsModal() {
   });
 }
 
+async function resetToBundledFrames() {
+  const ok = window.confirm(
+    'インポートしたフレームデータを削除して、SF6 / GGST とも同梱データに戻しますか？'
+  );
+  if (!ok) return;
+  await Promise.all([idbDeleteFrameDataset('SF6'), idbDeleteFrameDataset('GGST')]);
+  const results = await Promise.allSettled([
+    loadFrameDataset('SF6', { forceBundled: true }),
+    loadFrameDataset('GGST', { forceBundled: true }),
+  ]);
+  const games = ['SF6', 'GGST'];
+  let allOk = true;
+  results.forEach((result, i) => {
+    const game = games[i];
+    if (result.status === 'fulfilled') {
+      ui.datasets[game] = result.value;
+      const ds = result.value;
+      if (ds?.characters?.length && !ds.characters.some((c) => c.character === ui.frameFilters.charByGame[game])) {
+        const myChar = state.settings.myChar[game];
+        ui.frameFilters.charByGame[game] = ds.characters.some((c) => c.character === myChar)
+          ? myChar
+          : ds.characters[0].character;
+      }
+    } else {
+      allOk = false;
+      ui.datasets[game] = null;
+      showToast(`${game}の同梱フレームデータの読み込みに失敗しました`, 'error');
+    }
+  });
+  closeModal();
+  renderShell();
+  if (allOk) showToast('同梱フレームデータに戻しました');
+}
+
 // =========================================================================
 // Bootstrap
 // =========================================================================
 async function bootstrap() {
   renderShell();
-  try {
-    const [sf6, ggst] = await Promise.all([
-      loadFrameDataset('SF6'),
-      loadFrameDataset('GGST'),
-    ]);
-    ui.datasets.SF6 = sf6;
-    ui.datasets.GGST = ggst;
-    const activeDs = ui.datasets[getGame()];
-    if (activeDs?.characters?.length) {
-      // Keep default on Ed for SF6 if present so bilingual & punish demo feels natural
-      const hasEd = activeDs.characters.some((c) => c.character === 'Ed');
-      ui.frameFilters.char = (getGame() === 'SF6' && hasEd) ? 'Ed' : activeDs.characters[0].character;
+  const games = ['SF6', 'GGST'];
+  const results = await Promise.allSettled(games.map((g) => loadFrameDataset(g)));
+  results.forEach((result, i) => {
+    const game = games[i];
+    if (result.status === 'fulfilled') {
+      ui.datasets[game] = result.value;
+      const ds = result.value;
+      if (ds?.characters?.length && !ds.characters.some((c) => c.character === ui.frameFilters.charByGame[game])) {
+        ui.frameFilters.charByGame[game] = ds.characters[0].character;
+      }
+    } else {
+      showToast(`${game}フレームデータの読み込みに失敗しました`, 'error');
     }
-    renderShell();
-  } catch (err) {
-    showToast(err.message || 'フレームデータの初期化に失敗しました', 'error');
-  }
+  });
+  renderShell();
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});

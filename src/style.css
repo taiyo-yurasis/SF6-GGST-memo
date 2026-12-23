@@ -760,6 +760,19 @@ button {
   font-size: 13px;
 }
 
+/* Connector between move badges: small and quiet, not a badge itself */
+.tok-conn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  opacity: 0.75;
+  font-size: 9px;
+  line-height: 1;
+  padding: 0 1px;
+  user-select: none;
+}
+
 .tok-badge.is-dir {
   background: var(--key-num-bg);
   color: var(--accent-2);
@@ -1122,6 +1135,32 @@ button {
   border-bottom: 3px solid var(--accent);
   margin: 0 1px;
   animation: kb-blink 1s steps(2, start) infinite;
+}
+
+/* Blinking "_" cursor, shown between badges and inside a move badge when
+   the cursor sits between tokens of one group (e.g. [23_6HP]) */
+.kb-cursor-char {
+  display: inline-block;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  line-height: 1;
+  animation: kb-blink 1s steps(2, start) infinite;
+}
+
+/* Connector in the input preview: small separator, still tappable */
+.kb-conn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  color: var(--text-muted);
+  opacity: 0.75;
+  font-size: 9px;
+  line-height: 1;
+  padding: 0 2px;
+  user-select: none;
+  cursor: pointer;
 }
 
 @keyframes kb-blink {

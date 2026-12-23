@@ -4,7 +4,12 @@
 const DB_NAME = 'fglab_db_v1';
 const DB_VERSION = 1;
 const STORE_FRAMES = 'frame_datasets';
-const STATE_KEY = 'fglab_state_v1';
+
+export const STATE_KEY = 'fglab_state_v1';
+// Snapshot of the pre-restore state, written before a backup import overwrites.
+export const STATE_BACKUP_KEY = 'fglab_state_backup_v1';
+// Quarantine for unparseable persisted state, so it is not silently lost.
+export const STATE_CORRUPT_KEY = 'fglab_state_corrupt_v1';
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -43,9 +48,12 @@ export async function idbPutFrameDataset(record) {
     const db = await openDB();
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_FRAMES, 'readwrite');
-      const req = tx.objectStore(STORE_FRAMES).put(record);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => reject(req.error);
+      tx.objectStore(STORE_FRAMES).put(record);
+      // Resolve on transaction completion, not just request success, so a
+      // quota/abort failure is reported to the caller.
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
     });
   } catch {
     return false;
@@ -57,9 +65,10 @@ export async function idbDeleteFrameDataset(game) {
     const db = await openDB();
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_FRAMES, 'readwrite');
-      const req = tx.objectStore(STORE_FRAMES).delete(game);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => reject(req.error);
+      tx.objectStore(STORE_FRAMES).delete(game);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
     });
   } catch {
     return false;
@@ -67,11 +76,23 @@ export async function idbDeleteFrameDataset(game) {
 }
 
 export function loadLocalState() {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(STATE_KEY);
-    if (!raw) return null;
+    raw = localStorage.getItem(STATE_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
     return JSON.parse(raw);
   } catch {
+    // Quarantine the corrupt payload instead of silently discarding it;
+    // the next save would otherwise overwrite the only copy.
+    try {
+      localStorage.setItem(STATE_CORRUPT_KEY, raw);
+    } catch {
+      // Storage unavailable/full: nothing more we can do.
+    }
     return null;
   }
 }
@@ -79,6 +100,32 @@ export function loadLocalState() {
 export function saveLocalState(state) {
   try {
     localStorage.setItem(STATE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Quarantine a structurally broken saved state before falling back. */
+export function quarantineLocalState(value) {
+  try {
+    localStorage.setItem(
+      STATE_CORRUPT_KEY,
+      typeof value === 'string' ? value : JSON.stringify(value)
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Snapshot current state before a destructive restore. Returns success. */
+export function backupLocalState(state) {
+  try {
+    localStorage.setItem(
+      STATE_BACKUP_KEY,
+      JSON.stringify({ backedUpAt: new Date().toISOString(), state })
+    );
     return true;
   } catch {
     return false;
