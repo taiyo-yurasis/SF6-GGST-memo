@@ -1,7 +1,8 @@
 import { esc, icons } from '../utils/dom.js';
 import { renderComboBadgesHtml } from '../utils/tokens.js';
-import { formatCharLabel, getCharShortJp } from '../data/characters.js';
+import { getCharShortJp } from '../data/characters.js';
 import { isPunishable } from '../services/frameData.js';
+import { renderCharSearchHtml } from './charSearch.js';
 
 export function renderCheatSheetModule({
   game,
@@ -29,9 +30,27 @@ export function renderCheatSheetModule({
         .slice(0, 6)
     : [];
 
-  const charOpts = (selected) => roster
-    .map((r) => `<option value="${esc(r.en)}" ${selected === r.en ? 'selected' : ''}>${esc(formatCharLabel(game, r.en))}</option>`)
-    .join('');
+  const myCharSearchHtml = renderCharSearchHtml({
+    id: 'cheat-my-char',
+    game,
+    characters: roster,
+    value: myChar,
+    allowAll: false,
+    ariaLabel: '自キャラを選択',
+    placeholder: '自キャラ検索（日/英）',
+    wrapClass: 'cheat-char-search',
+  });
+
+  const oppCharSearchHtml = renderCharSearchHtml({
+    id: 'cheat-opp-char',
+    game,
+    characters: roster,
+    value: oppChar,
+    allowAll: false,
+    ariaLabel: '相手キャラを選択',
+    placeholder: '相手キャラ検索（日/英）',
+    wrapClass: 'cheat-char-search',
+  });
 
   return `
     <div class="page-header">
@@ -45,12 +64,12 @@ export function renderCheatSheetModule({
     <div class="cheat-selector">
       <div class="field-group">
         <label class="field-label" for="cheat-my-char">自キャラ</label>
-        <select class="select" id="cheat-my-char">${charOpts(myChar)}</select>
+        ${myCharSearchHtml}
       </div>
       <div class="cheat-vs">VS</div>
       <div class="field-group">
         <label class="field-label" for="cheat-opp-char">相手キャラ</label>
-        <select class="select" id="cheat-opp-char">${charOpts(oppChar)}</select>
+        ${oppCharSearchHtml}
       </div>
     </div>
 

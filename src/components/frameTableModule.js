@@ -7,7 +7,8 @@ import {
   isPunishable,
   punishThreshold,
 } from '../services/frameData.js';
-import { formatCharLabel, getCharShortJp, matchCharacterQuery } from '../data/characters.js';
+import { formatCharLabel, getCharShortJp } from '../data/characters.js';
+import { renderCharSearchHtml } from './charSearch.js';
 
 function formatSigned(v) {
   if (v === null || v === undefined || v === '') return '—';
@@ -34,7 +35,7 @@ function getBlockTextClass(game, v) {
   return 'f-safe';
 }
 
-export function renderFrameTableModule({
+export function renderFrameTableResultsHtml({
   game,
   dataset,
   myChar,
@@ -42,22 +43,6 @@ export function renderFrameTableModule({
   filters,
   expandedMoveKey,
 }) {
-  if (!dataset || !Array.isArray(dataset.characters) || dataset.characters.length === 0) {
-    return `
-      <div class="page-header">
-        <div>
-          <h1 class="page-title">フレーム表</h1>
-          <p class="page-subtitle">${esc(game)} のフレームデータが未読み込みです</p>
-        </div>
-      </div>
-      <div class="empty-state">
-        <p style="font-size:15px;font-weight:700;color:var(--text-primary)">${esc(game)} のフレームデータJSONを読み込んでください</p>
-        <p>SF6と同じ共通スキーマの <strong>GGST（Ver.2.04）</strong> JSONをインポートすると、即座にフレーム表・確反自動リンク・カンペビューが連動します。</p>
-        <button type="button" class="btn btn-primary" data-action="trigger-frame-import">${icons.plus()} フレームデータJSONを読み込む</button>
-      </div>
-    `;
-  }
-
   const chars = dataset.characters;
   const activeCharName = chars.some((c) => c.character === filters.char)
     ? filters.char
@@ -73,26 +58,9 @@ export function renderFrameTableModule({
     query: filters.query,
   });
 
-  // Summary counts for active character
   const punishCount = allMoves.filter((m) => isPunishable(game, m.onBlock)).length;
   const plusCount = allMoves.filter((m) => typeof m.onBlock === 'number' && m.onBlock >= 1).length;
   const verifyCount = allMoves.filter((m) => m.needsVerify).length;
-
-  // Bilingual character search matches
-  const charQuery = filters.charQuery || '';
-  const charMatches = chars.filter((c) => matchCharacterQuery(game, c.character, charQuery));
-
-  const quickChips = [
-    { key: 'all', label: `すべて (${allMoves.length})`, cls: '' },
-    { key: 'punish', label: `確反あり (${punishCount})`, cls: 'danger' },
-    { key: 'plus', label: `ガード有利 (${plusCount})`, cls: 'success' },
-    { key: 'verify', label: `要再検証 (${verifyCount})`, cls: 'warn' },
-  ].map((q) => `<button type="button" class="chip ${q.cls} ${filters.quick === q.key ? 'active' : ''}" data-frame-quick="${esc(q.key)}">${esc(q.label)}</button>`).join('');
-
-  const catTabs = FRAME_CATEGORIES.map((cat) => {
-    const count = cat.key === 'all' ? allMoves.length : allMoves.filter((m) => m.category === cat.key).length;
-    return `<button type="button" class="chip ${filters.category === cat.key ? 'active' : ''}" data-frame-cat="${esc(cat.key)}">${esc(cat.label)} <span class="text-muted" style="font-size:10px">${count}</span></button>`;
-  }).join('');
 
   const myCombos = combos.filter((c) => c.game === game && c.character === myChar && typeof c.startup === 'number' && c.startup > 0);
 
@@ -204,50 +172,6 @@ export function renderFrameTableModule({
       }).join('');
 
   return `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">
-          ${esc(formatCharLabel(game, activeEntry.character))} フレーム表
-          <span class="badge badge-ver">v${esc(dataset.version)}</span>
-        </h1>
-        <p class="page-subtitle">全${chars.length}キャラ・${esc(dataset.totalMoves)}技 / タップで備考・確反コンボ候補を表示</p>
-      </div>
-      <button type="button" class="btn btn-secondary btn-sm" data-action="open-cheatsheet" data-opp="${esc(activeEntry.character)}">${icons.cheat()} カンペで見る</button>
-    </div>
-
-    <div class="filter-bar">
-      <div class="filter-row">
-        <div class="char-search-wrap">
-          <input
-            class="input"
-            id="frame-char-search"
-            type="search"
-            autocomplete="off"
-            placeholder="キャラ検索（例: Yasmine / ヤスミン / エド / Ingrid）"
-            value="${esc(charQuery)}"
-          />
-          <div class="char-dropdown ${filters.charDropdownOpen ? '' : 'hidden'}" id="frame-char-dropdown">
-            ${charMatches.length === 0
-              ? `<div class="char-opt text-muted">該当キャラなし</div>`
-              : charMatches.map((c) => `
-                  <button type="button" class="char-opt ${c.character === activeEntry.character ? 'active' : ''}" data-frame-select-char="${esc(c.character)}">
-                    <span>${esc(getCharShortJp(game, c.character))}</span>
-                    <span class="char-opt-en">${esc(c.character)}</span>
-                  </button>
-                `).join('')
-            }
-          </div>
-        </div>
-        <select class="select" id="frame-char-select" aria-label="キャラクター選択">
-          ${chars.map((c) => `<option value="${esc(c.character)}" ${c.character === activeEntry.character ? 'selected' : ''}>${esc(formatCharLabel(game, c.character))}</option>`).join('')}
-        </select>
-        <input class="input" id="frame-move-query" type="search" placeholder="技名・コマンド・備考で検索..." value="${esc(filters.query)}" />
-      </div>
-
-      <div class="chip-scroll">${quickChips}</div>
-      <div class="chip-scroll">${catTabs}</div>
-    </div>
-
     <div class="frame-summary-strip">
       <div class="stat-tile">
         <div class="stat-val" style="color:var(--frame-punish-fg)">${punishCount}</div>
@@ -275,6 +199,91 @@ export function renderFrameTableModule({
 
     <div class="frame-list">
       ${rowsHtml}
+    </div>
+  `;
+}
+
+export function renderFrameTableModule({
+  game,
+  dataset,
+  myChar,
+  combos,
+  filters,
+  expandedMoveKey,
+}) {
+  if (!dataset || !Array.isArray(dataset.characters) || dataset.characters.length === 0) {
+    return `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">フレーム表</h1>
+          <p class="page-subtitle">${esc(game)} のフレームデータが未読み込みです</p>
+        </div>
+      </div>
+      <div class="empty-state">
+        <p style="font-size:15px;font-weight:700;color:var(--text-primary)">${esc(game)} のフレームデータJSONを読み込んでください</p>
+        <p>SF6と同じ共通スキーマの <strong>GGST（Ver.2.04）</strong> JSONをインポートすると、即座にフレーム表・確反自動リンク・カンペビューが連動します。</p>
+        <button type="button" class="btn btn-primary" data-action="trigger-frame-import">${icons.plus()} フレームデータJSONを読み込む</button>
+      </div>
+    `;
+  }
+
+  const chars = dataset.characters;
+  const activeCharName = chars.some((c) => c.character === filters.char)
+    ? filters.char
+    : chars[0].character;
+  const activeEntry = chars.find((c) => c.character === activeCharName) || chars[0];
+  const allMoves = activeEntry.moves || [];
+
+  const punishCount = allMoves.filter((m) => isPunishable(game, m.onBlock)).length;
+  const plusCount = allMoves.filter((m) => typeof m.onBlock === 'number' && m.onBlock >= 1).length;
+  const verifyCount = allMoves.filter((m) => m.needsVerify).length;
+
+  const quickChips = [
+    { key: 'all', label: `すべて (${allMoves.length})`, cls: '' },
+    { key: 'punish', label: `確反あり (${punishCount})`, cls: 'danger' },
+    { key: 'plus', label: `ガード有利 (${plusCount})`, cls: 'success' },
+    { key: 'verify', label: `要再検証 (${verifyCount})`, cls: 'warn' },
+  ].map((q) => `<button type="button" class="chip ${q.cls} ${filters.quick === q.key ? 'active' : ''}" data-frame-quick="${esc(q.key)}">${esc(q.label)}</button>`).join('');
+
+  const catTabs = FRAME_CATEGORIES.map((cat) => {
+    const count = cat.key === 'all' ? allMoves.length : allMoves.filter((m) => m.category === cat.key).length;
+    return `<button type="button" class="chip ${filters.category === cat.key ? 'active' : ''}" data-frame-cat="${esc(cat.key)}">${esc(cat.label)} <span class="text-muted" style="font-size:10px">${count}</span></button>`;
+  }).join('');
+
+  const charSearchHtml = renderCharSearchHtml({
+    id: 'frame-char-search',
+    game,
+    characters: chars.map((c) => c.character),
+    value: activeEntry.character,
+    allowAll: false,
+    ariaLabel: 'キャラクター選択',
+    placeholder: 'キャラ検索（例: Yasmine / ヤスミン / エド / Ingrid）',
+  });
+
+  return `
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">
+          ${esc(formatCharLabel(game, activeEntry.character))} フレーム表
+          <span class="badge badge-ver">v${esc(dataset.version)}</span>
+        </h1>
+        <p class="page-subtitle">全${chars.length}キャラ・${esc(dataset.totalMoves)}技 / タップで備考・確反コンボ候補を表示</p>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="open-cheatsheet" data-opp="${esc(activeEntry.character)}">${icons.cheat()} カンペで見る</button>
+    </div>
+
+    <div class="filter-bar">
+      <div class="filter-row">
+        ${charSearchHtml}
+        <input class="input" id="frame-move-query" type="search" autocomplete="off" aria-label="技名・コマンド・備考で検索" placeholder="技名・コマンド・備考で検索..." value="${esc(filters.query)}" />
+      </div>
+
+      <div class="chip-scroll">${quickChips}</div>
+      <div class="chip-scroll">${catTabs}</div>
+    </div>
+
+    <div id="frame-results-region">
+      ${renderFrameTableResultsHtml({ game, dataset, myChar, combos, filters, expandedMoveKey })}
     </div>
   `;
 }

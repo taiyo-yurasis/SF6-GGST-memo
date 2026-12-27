@@ -22,11 +22,31 @@ import {
   readFileAsJson,
 } from './services/exporter.js';
 import { createComboKeyboard } from './components/comboKeyboard.js';
+import { attachCharSearch, closeAllCharSearches } from './components/charSearch.js';
 import { renderTodayModule } from './components/todayModule.js';
-import { renderComboModule } from './components/comboModule.js';
-import { renderNeutralModule, DISTANCE_OPTIONS } from './components/neutralModule.js';
-import { renderMatchupModule } from './components/matchupModule.js';
-import { renderFrameTableModule } from './components/frameTableModule.js';
+import {
+  renderComboModule,
+  renderComboResultsHtml,
+  filterCombos,
+  renderComboCountText,
+} from './components/comboModule.js';
+import {
+  renderNeutralModule,
+  renderNeutralResultsHtml,
+  filterNeutrals,
+  renderNeutralCountText,
+  DISTANCE_OPTIONS,
+} from './components/neutralModule.js';
+import {
+  renderMatchupModule,
+  renderMatchupResultsHtml,
+  filterMatchups,
+  renderMatchupCountText,
+} from './components/matchupModule.js';
+import {
+  renderFrameTableModule,
+  renderFrameTableResultsHtml,
+} from './components/frameTableModule.js';
 import { renderCheatSheetModule } from './components/cheatSheetModule.js';
 import {
   esc,
@@ -34,7 +54,6 @@ import {
   MASTERY_OPTIONS,
   nextMastery,
   showToast,
-  debounce,
   icons,
 } from './utils/dom.js';
 
@@ -70,8 +89,6 @@ const ui = {
     // Viewed character is kept per game; initial value is the player's own
     // character for that game (validated against the dataset on load).
     charByGame: { SF6: state.settings.myChar.SF6, GGST: state.settings.myChar.GGST },
-    charQuery: '',
-    charDropdownOpen: false,
     category: 'all',
     quick: 'all',
     query: '',
@@ -338,7 +355,6 @@ function bindGlobalViewEvents() {
         ui.frameFilters.charByGame[record.game] = record.characters.some((c) => c.character === myChar)
           ? myChar
           : record.characters[0].character;
-        ui.frameFilters.charQuery = '';
         const settingsSaved = persist();
         if (!persisted) {
           showToast('フレームデータを読み込みましたが保存できませんでした。再読み込みすると元に戻ります。', 'error');
@@ -396,155 +412,210 @@ function bindGlobalViewEvents() {
   }
 }
 
+function bindImeSafeSearch(el, onQuery) {
+  if (!el) return;
+  let isComposing = false;
+  let timer = null;
+  let lastValue = el.value;
+
+  const emit = () => {
+    if (!el.isConnected) return;
+    if (el.value === lastValue) return;
+    lastValue = el.value;
+    onQuery(el.value);
+  };
+
+  el.addEventListener('compositionstart', () => {
+    isComposing = true;
+    clearTimeout(timer);
+  });
+
+  el.addEventListener('compositionend', () => {
+    isComposing = false;
+    clearTimeout(timer);
+    emit();
+  });
+
+  el.addEventListener('input', (e) => {
+    if (isComposing || e.isComposing) return;
+    clearTimeout(timer);
+    timer = setTimeout(emit, 120);
+  });
+
+  el.addEventListener('search', () => {
+    if (isComposing) return;
+    clearTimeout(timer);
+    emit();
+  });
+
+  el.addEventListener('keydown', (e) => {
+    if (isComposing || e.isComposing || e.keyCode === 229) return;
+  });
+}
+
+function updateComboResults() {
+  const game = getGame();
+  const region = document.getElementById('combo-results-region');
+  if (region) {
+    region.innerHTML = renderComboResultsHtml({ game, combos: state.combos, filters: ui.comboFilters });
+  }
+  const summary = document.getElementById('combo-count-summary');
+  if (summary) {
+    const { gameCombos, filtered } = filterCombos(state.combos, game, ui.comboFilters);
+    summary.textContent = renderComboCountText(filtered.length, gameCombos.length);
+  }
+}
+
+function updateNeutralResults() {
+  const game = getGame();
+  const region = document.getElementById('neutral-results-region');
+  if (region) {
+    region.innerHTML = renderNeutralResultsHtml({ game, neutrals: state.neutrals, filters: ui.neutralFilters });
+  }
+  const summary = document.getElementById('neutral-count-summary');
+  if (summary) {
+    const { gameItems, filtered } = filterNeutrals(state.neutrals, game, ui.neutralFilters);
+    summary.textContent = renderNeutralCountText(filtered.length, gameItems.length);
+  }
+}
+
+function updateMatchupResults() {
+  const game = getGame();
+  const region = document.getElementById('matchup-results-region');
+  if (region) {
+    region.innerHTML = renderMatchupResultsHtml({ game, matchups: state.matchups, filters: ui.matchupFilters });
+  }
+  const summary = document.getElementById('matchup-count-summary');
+  if (summary) {
+    const { filtered } = filterMatchups(state.matchups, game, ui.matchupFilters);
+    summary.textContent = renderMatchupCountText(filtered.length);
+  }
+}
+
+function updateFrameResults() {
+  const game = getGame();
+  const dataset = ui.datasets[game];
+  const region = document.getElementById('frame-results-region');
+  if (!region || !dataset) return;
+  region.innerHTML = renderFrameTableResultsHtml({
+    game,
+    dataset,
+    myChar: getMyChar(),
+    combos: state.combos,
+    filters: { ...ui.frameFilters, char: ui.frameFilters.charByGame[game] },
+    expandedMoveKey: ui.expandedMoveKey,
+  });
+}
+
 function bindTabEvents() {
+  const game = getGame();
+  const roster = getRoster();
+  const dataset = ui.datasets[game];
+
   // Combo filters
-  const cChar = document.getElementById('combo-filter-char');
-  if (cChar) {
-    cChar.addEventListener('change', () => {
-      ui.comboFilters.char = cChar.value;
-      rerenderMainOnly();
-    });
-  }
-  const cQuery = document.getElementById('combo-filter-query');
-  if (cQuery) {
-    cQuery.addEventListener('input', debounce(() => {
-      ui.comboFilters.query = cQuery.value;
-      rerenderMainOnly();
-      const next = document.getElementById('combo-filter-query');
-      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
-    }, 180));
-  }
+  attachCharSearch('combo-filter-char', {
+    game,
+    characters: roster,
+    value: ui.comboFilters.char,
+    allowAll: true,
+    allLabel: 'すべてのキャラ',
+    onSelect: (selected) => {
+      ui.comboFilters.char = selected;
+      updateComboResults();
+    },
+  });
+  bindImeSafeSearch(document.getElementById('combo-filter-query'), (value) => {
+    ui.comboFilters.query = value;
+    updateComboResults();
+  });
 
   // Neutral filters
-  const nChar = document.getElementById('neutral-filter-char');
-  if (nChar) {
-    nChar.addEventListener('change', () => {
-      ui.neutralFilters.char = nChar.value;
-      rerenderMainOnly();
-    });
-  }
-  const nQuery = document.getElementById('neutral-filter-query');
-  if (nQuery) {
-    nQuery.addEventListener('input', debounce(() => {
-      ui.neutralFilters.query = nQuery.value;
-      rerenderMainOnly();
-      const next = document.getElementById('neutral-filter-query');
-      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
-    }, 180));
-  }
+  attachCharSearch('neutral-filter-char', {
+    game,
+    characters: roster,
+    value: ui.neutralFilters.char,
+    allowAll: true,
+    allLabel: 'すべてのキャラ',
+    onSelect: (selected) => {
+      ui.neutralFilters.char = selected;
+      updateNeutralResults();
+    },
+  });
+  bindImeSafeSearch(document.getElementById('neutral-filter-query'), (value) => {
+    ui.neutralFilters.query = value;
+    updateNeutralResults();
+  });
 
   // Matchup filters
-  const mOpp = document.getElementById('matchup-filter-opp');
-  if (mOpp) {
-    mOpp.addEventListener('change', () => {
-      ui.matchupFilters.opponent = mOpp.value;
-      rerenderMainOnly();
-    });
-  }
-  const mQuery = document.getElementById('matchup-filter-query');
-  if (mQuery) {
-    mQuery.addEventListener('input', debounce(() => {
-      ui.matchupFilters.query = mQuery.value;
-      rerenderMainOnly();
-      const next = document.getElementById('matchup-filter-query');
-      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
-    }, 180));
-  }
+  attachCharSearch('matchup-filter-opp', {
+    game,
+    characters: roster,
+    value: ui.matchupFilters.opponent,
+    allowAll: true,
+    allLabel: 'すべての相手キャラ',
+    onSelect: (selected) => {
+      ui.matchupFilters.opponent = selected;
+      updateMatchupResults();
+    },
+  });
+  bindImeSafeSearch(document.getElementById('matchup-filter-query'), (value) => {
+    ui.matchupFilters.query = value;
+    updateMatchupResults();
+  });
 
   // Frame table controls
-  const fSearch = document.getElementById('frame-char-search');
-  if (fSearch) {
-    fSearch.addEventListener('focus', () => {
-      ui.frameFilters.charDropdownOpen = true;
-      document.getElementById('frame-char-dropdown')?.classList.remove('hidden');
-    });
-    fSearch.addEventListener('input', () => {
-      ui.frameFilters.charQuery = fSearch.value;
-      ui.frameFilters.charDropdownOpen = true;
-      const dd = document.getElementById('frame-char-dropdown');
-      const dataset = ui.datasets[getGame()];
-      if (dd && dataset) {
-        const game = getGame();
-        const matches = dataset.characters.filter((c) => {
-          const q = fSearch.value.trim().toLowerCase();
-          if (!q) return true;
-          const label = formatCharLabel(game, c.character).toLowerCase();
-          return c.character.toLowerCase().includes(q) || label.includes(q);
-        });
-        dd.classList.remove('hidden');
-        dd.innerHTML = matches.length === 0
-          ? `<div class="char-opt text-muted">該当キャラなし</div>`
-          : matches.map((c) => `
-              <button type="button" class="char-opt ${c.character === ui.frameFilters.charByGame[game] ? 'active' : ''}" data-frame-select-char="${esc(c.character)}">
-                <span>${esc(getCharShortJp(game, c.character))}</span>
-                <span class="char-opt-en">${esc(c.character)}</span>
-              </button>
-            `).join('');
-      }
+  if (dataset?.characters?.length) {
+    const activeChar = dataset.characters.some((c) => c.character === ui.frameFilters.charByGame[game])
+      ? ui.frameFilters.charByGame[game]
+      : dataset.characters[0].character;
+    attachCharSearch('frame-char-search', {
+      game,
+      characters: dataset.characters.map((c) => c.character),
+      value: activeChar,
+      allowAll: false,
+      onSelect: (selected) => {
+        ui.frameFilters.charByGame[game] = selected;
+        ui.expandedMoveKey = null;
+        rerenderMainOnly();
+      },
     });
   }
-
-  const fSelect = document.getElementById('frame-char-select');
-  if (fSelect) {
-    fSelect.addEventListener('change', () => {
-      ui.frameFilters.charByGame[getGame()] = fSelect.value;
-      ui.frameFilters.charQuery = '';
-      ui.frameFilters.charDropdownOpen = false;
-      ui.expandedMoveKey = null;
-      rerenderMainOnly();
-    });
-  }
-
-  const fMoveQ = document.getElementById('frame-move-query');
-  if (fMoveQ) {
-    fMoveQ.addEventListener('input', debounce(() => {
-      ui.frameFilters.query = fMoveQ.value;
-      ui.expandedMoveKey = null;
-      rerenderMainOnly();
-      const next = document.getElementById('frame-move-query');
-      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
-    }, 180));
-  }
+  bindImeSafeSearch(document.getElementById('frame-move-query'), (value) => {
+    ui.frameFilters.query = value;
+    ui.expandedMoveKey = null;
+    updateFrameResults();
+  });
 
   // Cheat sheet selectors
-  const csMy = document.getElementById('cheat-my-char');
-  if (csMy) {
-    csMy.addEventListener('change', () => {
-      state.settings.myChar[getGame()] = csMy.value;
+  attachCharSearch('cheat-my-char', {
+    game,
+    characters: roster,
+    value: getMyChar(),
+    allowAll: false,
+    onSelect: (selected) => {
+      state.settings.myChar[game] = selected;
       persist();
       renderShell();
-    });
-  }
-  const csOpp = document.getElementById('cheat-opp-char');
-  if (csOpp) {
-    csOpp.addEventListener('change', () => {
-      state.settings.opponentChar[getGame()] = csOpp.value;
+    },
+  });
+  attachCharSearch('cheat-opp-char', {
+    game,
+    characters: roster,
+    value: getOppChar(),
+    allowAll: false,
+    onSelect: (selected) => {
+      state.settings.opponentChar[game] = selected;
       persist();
       rerenderMainOnly();
-    });
-  }
+    },
+  });
 }
 
 // Delegated click handler
 document.addEventListener('click', (e) => {
-  // Close frame char dropdown if clicking outside
+  // Close any open character search dropdown if clicking outside
   if (!e.target.closest('.char-search-wrap')) {
-    const dd = document.getElementById('frame-char-dropdown');
-    if (dd && !dd.classList.contains('hidden')) {
-      dd.classList.add('hidden');
-      ui.frameFilters.charDropdownOpen = false;
-    }
-  }
-
-  // Frame char dropdown selection
-  const charOpt = e.target.closest('[data-frame-select-char]');
-  if (charOpt) {
-    ui.frameFilters.charByGame[getGame()] = charOpt.dataset.frameSelectChar;
-    ui.frameFilters.charQuery = '';
-    ui.frameFilters.charDropdownOpen = false;
-    ui.expandedMoveKey = null;
-    rerenderMainOnly();
-    return;
+    closeAllCharSearches();
   }
 
   // Filter chips
@@ -577,8 +648,6 @@ document.addEventListener('click', (e) => {
       if (targetGame === getGame()) return;
       state.settings.game = targetGame;
       ui.expandedMoveKey = null;
-      ui.frameFilters.charQuery = '';
-      ui.frameFilters.charDropdownOpen = false;
       // Character filters belong to the previous game's roster; the viewed
       // frame-table character is kept per game in charByGame.
       ui.comboFilters.char = 'ALL';
