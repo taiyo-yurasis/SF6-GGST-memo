@@ -1611,11 +1611,41 @@ button {
   border-left-color: #ef4444;
 }
 
-/* Character Quick Search Dropdown */
+/* Character Quick Search Dropdown (Shared Combobox) */
 .char-search-wrap {
   position: relative;
   flex: 1 1 200px;
   min-width: 0;
+}
+
+.char-search-input-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.char-search-input.has-clear {
+  padding-right: 36px;
+}
+
+.char-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+
+.char-search-clear:hover,
+.char-search-clear:active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .char-dropdown {
@@ -1648,15 +1678,24 @@ button {
   border-bottom: none;
 }
 
-.char-opt:hover, .char-opt.active {
+.char-opt:hover,
+.char-opt.active {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.char-opt.is-highlighted {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .char-opt-en {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 /* Divider */

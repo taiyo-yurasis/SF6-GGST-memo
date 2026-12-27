@@ -6,9 +6,10 @@ import {
   icons,
 } from '../utils/dom.js';
 import { renderComboBadgesHtml } from '../utils/tokens.js';
-import { formatCharLabel, getCharShortJp } from '../data/characters.js';
+import { getCharShortJp } from '../data/characters.js';
+import { renderCharSearch } from './charSearch.js';
 
-export function renderComboModule({ game, combos, roster, filters }) {
+export function filterCombos({ game, combos, filters }) {
   const gameCombos = combos.filter((c) => c.game === game);
   const filtered = gameCombos.filter((c) => {
     if (filters.char && filters.char !== 'ALL' && c.character !== filters.char) return false;
@@ -21,70 +22,88 @@ export function renderComboModule({ game, combos, roster, filters }) {
     }
     return true;
   });
+  return { gameCombos, filtered };
+}
 
-  const charOpts = `<option value="ALL">すべてのキャラ</option>` +
-    roster.map((r) => `<option value="${esc(r.en)}" ${filters.char === r.en ? 'selected' : ''}>${esc(formatCharLabel(game, r.en))}</option>`).join('');
+export function formatComboSubtitle(game, filteredCount, totalCount) {
+  return `${game} 専用6×5キーボード入力・起き攻めセットプレイ対応（${filteredCount}件 / 全${totalCount}件）`;
+}
+
+export function renderComboResultsHtml({ game, combos, filters }) {
+  const { filtered } = filterCombos({ game, combos, filters });
+  if (filtered.length === 0) {
+    return `<div class="empty-state">
+      <p>該当するコンボメモがありません。</p>
+      <button type="button" class="btn btn-primary btn-sm" data-action="open-combo-modal">${icons.plus()} コンボを追加</button>
+    </div>`;
+  }
+  return `<div class="card-list">
+    ${filtered.map((c) => `
+      <article class="memo-card">
+        <div class="memo-card-head">
+          <div style="min-width:0">
+            <h3 class="memo-card-title">${esc(c.title)}</h3>
+            <div class="memo-meta" style="margin-top:6px">
+              <span class="badge badge-char">${esc(getCharShortJp(game, c.character))}</span>
+              ${c.startup ? `<span class="badge badge-tag text-mono">発生${esc(c.startup)}F</span>` : ''}
+              ${renderMasteryBtn('combo', c.id, c.mastery)}
+              ${c.needsVerify ? '<span class="badge badge-verify">要再検証</span>' : ''}
+            </div>
+          </div>
+          <div class="memo-card-actions">
+            ${renderPinBtn('combo', c.id, c.pinned)}
+            <button type="button" class="icon-btn" style="width:34px;height:34px" data-action="edit-combo" data-id="${esc(c.id)}" aria-label="編集">${icons.edit()}</button>
+          </div>
+        </div>
+        <div class="combo-display-box">
+          ${renderComboBadgesHtml(c.tokens, c.raw)}
+        </div>
+        ${(c.okiTokens?.length || c.okiRaw) ? `
+          <div class="oki-block">
+            <span class="oki-label">起き攻め / セットプレイ</span>
+            ${renderComboBadgesHtml(c.okiTokens, c.okiRaw)}
+          </div>
+        ` : ''}
+        ${c.notes ? `<p class="memo-body">${esc(c.notes)}</p>` : ''}
+        ${(c.tags?.length) ? `
+          <div class="memo-meta">
+            ${c.tags.map((t) => `<span class="badge badge-tag">#${esc(t)}</span>`).join('')}
+          </div>
+        ` : ''}
+      </article>
+    `).join('')}
+  </div>`;
+}
+
+export function renderComboModule({ game, combos, filters }) {
+  const { gameCombos, filtered } = filterCombos({ game, combos, filters });
 
   const masteryChips = [
     { key: 'ALL', label: 'すべて' },
     ...MASTERY_OPTIONS,
   ].map((m) => `<button type="button" class="chip ${filters.mastery === m.key ? 'active' : ''}" data-combo-mastery="${esc(m.key)}">${esc(m.label)}</button>`).join('');
 
-  const cardsHtml = filtered.length === 0
-    ? `<div class="empty-state">
-        <p>該当するコンボメモがありません。</p>
-        <button type="button" class="btn btn-primary btn-sm" data-action="open-combo-modal">${icons.plus()} コンボを追加</button>
-      </div>`
-    : `<div class="card-list">
-        ${filtered.map((c) => `
-          <article class="memo-card">
-            <div class="memo-card-head">
-              <div style="min-width:0">
-                <h3 class="memo-card-title">${esc(c.title)}</h3>
-                <div class="memo-meta" style="margin-top:6px">
-                  <span class="badge badge-char">${esc(getCharShortJp(game, c.character))}</span>
-                  ${c.startup ? `<span class="badge badge-tag text-mono">発生${esc(c.startup)}F</span>` : ''}
-                  ${renderMasteryBtn('combo', c.id, c.mastery)}
-                  ${c.needsVerify ? '<span class="badge badge-verify">要再検証</span>' : ''}
-                </div>
-              </div>
-              <div class="memo-card-actions">
-                ${renderPinBtn('combo', c.id, c.pinned)}
-                <button type="button" class="icon-btn" style="width:34px;height:34px" data-action="edit-combo" data-id="${esc(c.id)}" aria-label="編集">${icons.edit()}</button>
-              </div>
-            </div>
-            <div class="combo-display-box">
-              ${renderComboBadgesHtml(c.tokens, c.raw)}
-            </div>
-            ${(c.okiTokens?.length || c.okiRaw) ? `
-              <div class="oki-block">
-                <span class="oki-label">起き攻め / セットプレイ</span>
-                ${renderComboBadgesHtml(c.okiTokens, c.okiRaw)}
-              </div>
-            ` : ''}
-            ${c.notes ? `<p class="memo-body">${esc(c.notes)}</p>` : ''}
-            ${(c.tags?.length) ? `
-              <div class="memo-meta">
-                ${c.tags.map((t) => `<span class="badge badge-tag">#${esc(t)}</span>`).join('')}
-              </div>
-            ` : ''}
-          </article>
-        `).join('')}
-      </div>`;
-
   return `
     <div class="page-header">
       <div>
         <h1 class="page-title">コンボメモ</h1>
-        <p class="page-subtitle">${esc(game)} 専用6×5キーボード入力・起き攻めセットプレイ対応（${filtered.length}件 / 全${gameCombos.length}件）</p>
+        <p class="page-subtitle" id="combo-subtitle">${esc(formatComboSubtitle(game, filtered.length, gameCombos.length))}</p>
       </div>
       <button type="button" class="btn btn-primary" data-action="open-combo-modal">${icons.plus()} 新規コンボ</button>
     </div>
 
     <div class="filter-bar">
       <div class="filter-row">
-        <select class="select" id="combo-filter-char" aria-label="キャラで絞り込み">${charOpts}</select>
-        <input class="input" id="combo-filter-query" type="search" placeholder="タイトル・技・タグ検索..." value="${esc(filters.query)}" />
+        ${renderCharSearch({
+          id: 'combo-filter-char',
+          game,
+          value: filters.char,
+          placeholder: 'すべてのキャラ（日/英検索）',
+          ariaLabel: 'コンボメモのキャラで絞り込み',
+          allowClear: true,
+          clearLabel: 'キャラ絞り込みをクリア',
+        })}
+        <input class="input" id="combo-filter-query" type="text" placeholder="タイトル・技・タグ検索..." aria-label="コンボメモを検索" value="${esc(filters.query)}" />
       </div>
       <div class="chip-scroll">
         ${masteryChips}
@@ -92,6 +111,6 @@ export function renderComboModule({ game, combos, roster, filters }) {
       </div>
     </div>
 
-    ${cardsHtml}
+    <div id="combo-results">${renderComboResultsHtml({ game, combos, filters })}</div>
   `;
 }

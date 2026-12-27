@@ -7,7 +7,8 @@ import {
   isPunishable,
   punishThreshold,
 } from '../services/frameData.js';
-import { formatCharLabel, getCharShortJp, matchCharacterQuery } from '../data/characters.js';
+import { formatCharLabel, getCharShortJp } from '../data/characters.js';
+import { renderCharSearch } from './charSearch.js';
 
 function formatSigned(v) {
   if (v === null || v === undefined || v === '') return '—';
@@ -32,6 +33,141 @@ function getBlockTextClass(game, v) {
   if (v === 0) return 'f-even';
   if (isPunishable(game, v)) return 'f-punish';
   return 'f-safe';
+}
+
+export function renderFrameMovesHtml({
+  game,
+  dataset,
+  myChar,
+  combos,
+  filters,
+  expandedMoveKey,
+}) {
+  const chars = dataset?.characters || [];
+  if (chars.length === 0) return '';
+
+  const activeCharName = chars.some((c) => c.character === filters.char)
+    ? filters.char
+    : chars[0].character;
+  const activeEntry = chars.find((c) => c.character === activeCharName) || chars[0];
+  const playerEntry = chars.find((c) => c.character === myChar) || null;
+
+  const allMoves = activeEntry.moves || [];
+  const filteredMoves = filterMoves(allMoves, {
+    game,
+    category: filters.category,
+    quick: filters.quick,
+    query: filters.query,
+  });
+
+  if (filteredMoves.length === 0) {
+    return `<div class="empty-state"><p>条件に一致する技がありません。</p></div>`;
+  }
+
+  const myCombos = combos.filter((c) => c.game === game && c.character === myChar && typeof c.startup === 'number' && c.startup > 0);
+
+  return filteredMoves.map((m, idx) => {
+    const moveKey = `${activeEntry.character}::${m.name}::${m.command}::${idx}`;
+    const isExpanded = expandedMoveKey === moveKey;
+    const cmdDisplay = m.command === ''
+      ? `<span>—</span><span class="badge badge-auto">自動派生</span>`
+      : `<span>${esc(m.command)}</span>`;
+    const bCls = getBlockClass(game, m.onBlock);
+    const bTxtCls = getBlockTextClass(game, m.onBlock);
+    const hTxtCls = m.onHit === null ? 'f-null' : (m.onHit >= 0 ? 'f-plus' : 'f-punish');
+
+    let detailHtml = '';
+    if (isExpanded) {
+      const punishable = isPunishable(game, m.onBlock);
+      const gap = punishable ? Math.abs(m.onBlock) : 0;
+      const linkedCombos = punishable
+        ? myCombos.filter((c) => c.startup <= gap).sort((a, b) => b.startup - a.startup)
+        : [];
+      const starterSuggestions = punishable && playerEntry
+        ? findFramePunishStarters(playerEntry.moves || [], m.onBlock)
+        : [];
+
+      detailHtml = `
+        <div class="frame-detail">
+          <div class="frame-nums" style="grid-template-columns:repeat(4, minmax(0,1fr))">
+            <div class="frame-cell"><span class="frame-cell-k">ガード属性</span><span class="frame-cell-v">${esc(m.guard || '—')}</span></div>
+            <div class="frame-cell"><span class="frame-cell-k">カテゴリ</span><span class="frame-cell-v">${esc(m.category)}</span></div>
+            <div class="frame-cell"><span class="frame-cell-k">発生</span><span class="frame-cell-v">${esc(m.startup ?? '—')}</span></div>
+            <div class="frame-cell"><span class="frame-cell-k">硬直</span><span class="frame-cell-v">${esc(m.recovery ?? '—')}</span></div>
+          </div>
+          ${m.notes ? `<div class="frame-notes-box"><strong>備考:</strong> ${esc(m.notes)}</div>` : `<div class="text-muted" style="font-size:12px">備考なし</div>`}
+          ${punishable ? `
+            <div class="punish-link-box">
+              <div class="punish-link-title">
+                <span>⚡ ${esc(getCharShortJp(game, myChar))} の確反候補（-${gap}F → 発生 ${gap}F以下）</span>
+                <button type="button" class="btn btn-secondary btn-sm" data-action="quick-add-punish" data-opp="${esc(activeEntry.character)}" data-move="${esc(m.name)}" data-gap="${gap}">メモに追記</button>
+              </div>
+              ${linkedCombos.length > 0
+                ? linkedCombos.map((c) => `
+                    <div class="punish-candidate">
+                      <div style="min-width:0;flex:1">
+                        <div style="font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                          <span>${esc(c.title)}</span>
+                          <span class="badge badge-tag text-mono">発生${esc(c.startup)}F</span>
+                        </div>
+                        <div style="margin-top:4px">${renderComboBadgesHtml(c.tokens, c.raw)}</div>
+                      </div>
+                      <button type="button" class="btn btn-secondary btn-sm" data-action="edit-combo" data-id="${esc(c.id)}">開く</button>
+                    </div>
+                  `).join('')
+                : `<div style="font-size:12px;color:var(--text-secondary)">登録済みコンボに発生 ${gap}F以下のものがまだありません。コンボ編集画面で「発生F」を設定すると自動リンクされます。</div>`
+              }
+              ${starterSuggestions.length > 0 ? `
+                <div style="font-size:11px;color:var(--text-secondary)">
+                  <strong>フレーム上の始動技候補（${esc(getCharShortJp(game, myChar))}）:</strong>
+                  <div class="chip-scroll" style="margin-top:4px">
+                    ${starterSuggestions.map((s) => `<span class="badge badge-tag text-mono">${esc(s.command || s.name)} (${esc(s.startup)}F)</span>`).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="frame-row ${isExpanded ? 'expanded' : ''}" data-frame-expand="${esc(moveKey)}">
+        <div class="frame-row-desktop">
+          <div class="frame-row-top">
+            <div class="frame-move-info">
+              <div class="frame-move-name">
+                <span>${esc(m.name)}</span>
+                ${m.needsVerify ? '<span class="badge badge-verify">要再検証</span>' : ''}
+              </div>
+              <div class="frame-move-cmd">
+                ${cmdDisplay}
+                <span class="frame-cat-pill">${esc(m.category)}</span>
+              </div>
+            </div>
+            <span class="frame-block-badge frame-row-mobile-only ${bCls}">${esc(formatSigned(m.onBlock))}</span>
+          </div>
+
+          <div class="frame-row-desktop-cells text-mono" style="text-align:center;font-weight:700">${esc(m.startup ?? '—')}</div>
+          <div class="frame-row-desktop-cells text-mono" style="text-align:center">${esc(m.active ?? '—')}</div>
+          <div class="frame-row-desktop-cells text-mono" style="text-align:center">${esc(m.recovery ?? '—')}</div>
+          <div class="frame-row-desktop-cells text-mono ${hTxtCls}" style="text-align:center;font-weight:700">${esc(formatSigned(m.onHit))}</div>
+          <div class="frame-row-desktop-cells" style="text-align:center"><span class="frame-block-badge ${bCls}">${esc(formatSigned(m.onBlock))}</span></div>
+          <div class="frame-row-desktop-cells" style="text-align:center;font-size:12px;color:var(--text-secondary)">${esc(m.guard || '—')}</div>
+        </div>
+
+        <div class="frame-nums frame-row-mobile-only">
+          <div class="frame-cell"><span class="frame-cell-k">発生</span><span class="frame-cell-v">${esc(m.startup ?? '—')}</span></div>
+          <div class="frame-cell"><span class="frame-cell-k">持続</span><span class="frame-cell-v">${esc(m.active ?? '—')}</span></div>
+          <div class="frame-cell"><span class="frame-cell-k">硬直</span><span class="frame-cell-v">${esc(m.recovery ?? '—')}</span></div>
+          <div class="frame-cell"><span class="frame-cell-k">H</span><span class="frame-cell-v ${hTxtCls}">${esc(formatSigned(m.onHit))}</span></div>
+          <div class="frame-cell"><span class="frame-cell-k">G</span><span class="frame-cell-v ${bTxtCls}">${esc(formatSigned(m.onBlock))}</span></div>
+        </div>
+
+        ${detailHtml}
+      </div>
+    `;
+  }).join('');
 }
 
 export function renderFrameTableModule({
@@ -63,24 +199,11 @@ export function renderFrameTableModule({
     ? filters.char
     : chars[0].character;
   const activeEntry = chars.find((c) => c.character === activeCharName) || chars[0];
-  const playerEntry = chars.find((c) => c.character === myChar) || null;
-
   const allMoves = activeEntry.moves || [];
-  const filteredMoves = filterMoves(allMoves, {
-    game,
-    category: filters.category,
-    quick: filters.quick,
-    query: filters.query,
-  });
 
-  // Summary counts for active character
   const punishCount = allMoves.filter((m) => isPunishable(game, m.onBlock)).length;
   const plusCount = allMoves.filter((m) => typeof m.onBlock === 'number' && m.onBlock >= 1).length;
   const verifyCount = allMoves.filter((m) => m.needsVerify).length;
-
-  // Bilingual character search matches
-  const charQuery = filters.charQuery || '';
-  const charMatches = chars.filter((c) => matchCharacterQuery(game, c.character, charQuery));
 
   const quickChips = [
     { key: 'all', label: `すべて (${allMoves.length})`, cls: '' },
@@ -94,114 +217,14 @@ export function renderFrameTableModule({
     return `<button type="button" class="chip ${filters.category === cat.key ? 'active' : ''}" data-frame-cat="${esc(cat.key)}">${esc(cat.label)} <span class="text-muted" style="font-size:10px">${count}</span></button>`;
   }).join('');
 
-  const myCombos = combos.filter((c) => c.game === game && c.character === myChar && typeof c.startup === 'number' && c.startup > 0);
-
-  const rowsHtml = filteredMoves.length === 0
-    ? `<div class="empty-state"><p>条件に一致する技がありません。</p></div>`
-    : filteredMoves.map((m, idx) => {
-        const moveKey = `${activeEntry.character}::${m.name}::${m.command}::${idx}`;
-        const isExpanded = expandedMoveKey === moveKey;
-        const cmdDisplay = m.command === ''
-          ? `<span>—</span><span class="badge badge-auto">自動派生</span>`
-          : `<span>${esc(m.command)}</span>`;
-        const bCls = getBlockClass(game, m.onBlock);
-        const bTxtCls = getBlockTextClass(game, m.onBlock);
-        const hTxtCls = m.onHit === null ? 'f-null' : (m.onHit >= 0 ? 'f-plus' : 'f-punish');
-
-        let detailHtml = '';
-        if (isExpanded) {
-          const punishable = isPunishable(game, m.onBlock);
-          const gap = punishable ? Math.abs(m.onBlock) : 0;
-          const linkedCombos = punishable
-            ? myCombos.filter((c) => c.startup <= gap).sort((a, b) => b.startup - a.startup)
-            : [];
-          const starterSuggestions = punishable && playerEntry
-            ? findFramePunishStarters(playerEntry.moves || [], m.onBlock)
-            : [];
-
-          detailHtml = `
-            <div class="frame-detail">
-              <div class="frame-nums" style="grid-template-columns:repeat(4, minmax(0,1fr))">
-                <div class="frame-cell"><span class="frame-cell-k">ガード属性</span><span class="frame-cell-v">${esc(m.guard || '—')}</span></div>
-                <div class="frame-cell"><span class="frame-cell-k">カテゴリ</span><span class="frame-cell-v">${esc(m.category)}</span></div>
-                <div class="frame-cell"><span class="frame-cell-k">発生</span><span class="frame-cell-v">${esc(m.startup ?? '—')}</span></div>
-                <div class="frame-cell"><span class="frame-cell-k">硬直</span><span class="frame-cell-v">${esc(m.recovery ?? '—')}</span></div>
-              </div>
-              ${m.notes ? `<div class="frame-notes-box"><strong>備考:</strong> ${esc(m.notes)}</div>` : `<div class="text-muted" style="font-size:12px">備考なし</div>`}
-              ${punishable ? `
-                <div class="punish-link-box">
-                  <div class="punish-link-title">
-                    <span>⚡ ${esc(getCharShortJp(game, myChar))} の確反候補（-${gap}F → 発生 ${gap}F以下）</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-action="quick-add-punish" data-opp="${esc(activeEntry.character)}" data-move="${esc(m.name)}" data-gap="${gap}">メモに追記</button>
-                  </div>
-                  ${linkedCombos.length > 0
-                    ? linkedCombos.map((c) => `
-                        <div class="punish-candidate">
-                          <div style="min-width:0;flex:1">
-                            <div style="font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                              <span>${esc(c.title)}</span>
-                              <span class="badge badge-tag text-mono">発生${esc(c.startup)}F</span>
-                            </div>
-                            <div style="margin-top:4px">${renderComboBadgesHtml(c.tokens, c.raw)}</div>
-                          </div>
-                          <button type="button" class="btn btn-secondary btn-sm" data-action="edit-combo" data-id="${esc(c.id)}">開く</button>
-                        </div>
-                      `).join('')
-                    : `<div style="font-size:12px;color:var(--text-secondary)">登録済みコンボに発生 ${gap}F以下のものがまだありません。コンボ編集画面で「発生F」を設定すると自動リンクされます。</div>`
-                  }
-                  ${starterSuggestions.length > 0 ? `
-                    <div style="font-size:11px;color:var(--text-secondary)">
-                      <strong>フレーム上の始動技候補（${esc(getCharShortJp(game, myChar))}）:</strong>
-                      <div class="chip-scroll" style="margin-top:4px">
-                        ${starterSuggestions.map((s) => `<span class="badge badge-tag text-mono">${esc(s.command || s.name)} (${esc(s.startup)}F)</span>`).join('')}
-                      </div>
-                    </div>
-                  ` : ''}
-                </div>
-              ` : ''}
-            </div>
-          `;
-        }
-
-        return `
-          <div class="frame-row ${isExpanded ? 'expanded' : ''}" data-frame-expand="${esc(moveKey)}">
-            <div class="frame-row-desktop">
-              <div class="frame-row-top">
-                <div class="frame-move-info">
-                  <div class="frame-move-name">
-                    <span>${esc(m.name)}</span>
-                    ${m.needsVerify ? '<span class="badge badge-verify">要再検証</span>' : ''}
-                  </div>
-                  <div class="frame-move-cmd">
-                    ${cmdDisplay}
-                    <span class="frame-cat-pill">${esc(m.category)}</span>
-                  </div>
-                </div>
-                <span class="frame-block-badge frame-row-mobile-only ${bCls}">${esc(formatSigned(m.onBlock))}</span>
-              </div>
-
-              <!-- Desktop inline numeric columns -->
-              <div class="frame-row-desktop-cells text-mono" style="text-align:center;font-weight:700">${esc(m.startup ?? '—')}</div>
-              <div class="frame-row-desktop-cells text-mono" style="text-align:center">${esc(m.active ?? '—')}</div>
-              <div class="frame-row-desktop-cells text-mono" style="text-align:center">${esc(m.recovery ?? '—')}</div>
-              <div class="frame-row-desktop-cells text-mono ${hTxtCls}" style="text-align:center;font-weight:700">${esc(formatSigned(m.onHit))}</div>
-              <div class="frame-row-desktop-cells" style="text-align:center"><span class="frame-block-badge ${bCls}">${esc(formatSigned(m.onBlock))}</span></div>
-              <div class="frame-row-desktop-cells" style="text-align:center;font-size:12px;color:var(--text-secondary)">${esc(m.guard || '—')}</div>
-            </div>
-
-            <!-- Mobile numeric grid -->
-            <div class="frame-nums frame-row-mobile-only">
-              <div class="frame-cell"><span class="frame-cell-k">発生</span><span class="frame-cell-v">${esc(m.startup ?? '—')}</span></div>
-              <div class="frame-cell"><span class="frame-cell-k">持続</span><span class="frame-cell-v">${esc(m.active ?? '—')}</span></div>
-              <div class="frame-cell"><span class="frame-cell-k">硬直</span><span class="frame-cell-v">${esc(m.recovery ?? '—')}</span></div>
-              <div class="frame-cell"><span class="frame-cell-k">H</span><span class="frame-cell-v ${hTxtCls}">${esc(formatSigned(m.onHit))}</span></div>
-              <div class="frame-cell"><span class="frame-cell-k">G</span><span class="frame-cell-v ${bTxtCls}">${esc(formatSigned(m.onBlock))}</span></div>
-            </div>
-
-            ${detailHtml}
-          </div>
-        `;
-      }).join('');
+  const rowsHtml = renderFrameMovesHtml({
+    game,
+    dataset,
+    myChar,
+    combos,
+    filters,
+    expandedMoveKey,
+  });
 
   return `
     <div class="page-header">
@@ -217,31 +240,16 @@ export function renderFrameTableModule({
 
     <div class="filter-bar">
       <div class="filter-row">
-        <div class="char-search-wrap">
-          <input
-            class="input"
-            id="frame-char-search"
-            type="search"
-            autocomplete="off"
-            placeholder="キャラ検索（例: Yasmine / ヤスミン / エド / Ingrid）"
-            value="${esc(charQuery)}"
-          />
-          <div class="char-dropdown ${filters.charDropdownOpen ? '' : 'hidden'}" id="frame-char-dropdown">
-            ${charMatches.length === 0
-              ? `<div class="char-opt text-muted">該当キャラなし</div>`
-              : charMatches.map((c) => `
-                  <button type="button" class="char-opt ${c.character === activeEntry.character ? 'active' : ''}" data-frame-select-char="${esc(c.character)}">
-                    <span>${esc(getCharShortJp(game, c.character))}</span>
-                    <span class="char-opt-en">${esc(c.character)}</span>
-                  </button>
-                `).join('')
-            }
-          </div>
-        </div>
-        <select class="select" id="frame-char-select" aria-label="キャラクター選択">
-          ${chars.map((c) => `<option value="${esc(c.character)}" ${c.character === activeEntry.character ? 'selected' : ''}>${esc(formatCharLabel(game, c.character))}</option>`).join('')}
-        </select>
-        <input class="input" id="frame-move-query" type="search" placeholder="技名・コマンド・備考で検索..." value="${esc(filters.query)}" />
+        ${renderCharSearch({
+          id: 'frame-char-search',
+          game,
+          value: activeEntry.character,
+          placeholder: 'キャラ検索（例: Yasmine / ヤスミン / エド）',
+          ariaLabel: 'フレーム表のキャラクターを検索して選択',
+          allowClear: true,
+          clearLabel: '入力をクリアして再検索',
+        })}
+        <input class="input" id="frame-move-query" type="text" placeholder="技名・コマンド・備考で検索..." aria-label="技名・コマンド・備考を検索" value="${esc(filters.query)}" />
       </div>
 
       <div class="chip-scroll">${quickChips}</div>
@@ -273,7 +281,7 @@ export function renderFrameTableModule({
       <span>属性</span>
     </div>
 
-    <div class="frame-list">
+    <div class="frame-list" id="frame-results">
       ${rowsHtml}
     </div>
   `;
