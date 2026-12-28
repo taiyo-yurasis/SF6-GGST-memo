@@ -287,6 +287,9 @@ export function attachCharSearch(inputId, {
     if (source !== 'clear') {
       closeDropdown({ restoreValue: false });
     } else {
+      isOpen = true;
+      lastQuery = '';
+      dropdown.classList.remove('hidden');
       highlightedIndex = -1;
       renderOptions('');
     }
@@ -316,6 +319,15 @@ export function attachCharSearch(inputId, {
     clearTimeout(blurTimer);
     closeAllCharSearches(wrap);
     if (!isOpen) {
+      hasEdited = false;
+      openDropdown();
+    }
+  });
+
+  input.addEventListener('click', () => {
+    clearTimeout(blurTimer);
+    if (!isOpen) {
+      closeAllCharSearches(wrap);
       hasEdited = false;
       openDropdown();
     }
