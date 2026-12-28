@@ -55,7 +55,7 @@ test('renderCharOptionsHtml shows JP name on left, EN name on right, and ALL opt
   assert.match(htmlEmpty, /該当キャラなし/);
 });
 
-test('renderCharSearchHtml sets combobox ARIA attributes, selected value, and clear button', () => {
+test('renderCharSearchHtml renders dropdown-only button trigger with ARIA attributes', () => {
   const htmlSelected = renderCharSearchHtml({
     id: 'frame-char-search',
     game: 'SF6',
@@ -64,13 +64,15 @@ test('renderCharSearchHtml sets combobox ARIA attributes, selected value, and cl
     allowAll: false,
     ariaLabel: 'キャラクター選択',
   });
-  assert.match(htmlSelected, /id="frame-char-search"/);
+  assert.match(htmlSelected, /<button[\s\S]*id="frame-char-search"/);
+  assert.doesNotMatch(htmlSelected, /<input/);
   assert.match(htmlSelected, /role="combobox"/);
+  assert.match(htmlSelected, /aria-haspopup="listbox"/);
   assert.match(htmlSelected, /aria-label="キャラクター選択"/);
-  assert.match(htmlSelected, /value="エド \(Ed\)"/);
-  assert.doesNotMatch(htmlSelected, /class="char-search-clear hidden"/);
+  assert.match(htmlSelected, /エド \(Ed\)/);
+  assert.doesNotMatch(htmlSelected, /data-char-clear="frame-char-search"/);
 
-  const htmlAll = renderCharSearchHtml({
+  const htmlFilterAll = renderCharSearchHtml({
     id: 'matchup-filter-opp',
     game: 'SF6',
     characters: SF6_SAMPLE,
@@ -79,7 +81,19 @@ test('renderCharSearchHtml sets combobox ARIA attributes, selected value, and cl
     allLabel: 'すべての相手キャラ',
     ariaLabel: '相手キャラで絞り込み',
   });
-  assert.match(htmlAll, /value=""/);
-  assert.match(htmlAll, /placeholder="すべての相手キャラ"/);
-  assert.match(htmlAll, /class="char-search-clear hidden"/);
+  assert.match(htmlFilterAll, /すべての相手キャラ/);
+  assert.match(htmlFilterAll, /is-placeholder/);
+  assert.match(htmlFilterAll, /class="char-search-clear hidden"/);
+
+  const htmlFilterSelected = renderCharSearchHtml({
+    id: 'matchup-filter-opp',
+    game: 'SF6',
+    characters: SF6_SAMPLE,
+    value: 'Ed',
+    allowAll: true,
+    allLabel: 'すべての相手キャラ',
+    ariaLabel: '相手キャラで絞り込み',
+  });
+  assert.match(htmlFilterSelected, /エド \(Ed\)/);
+  assert.doesNotMatch(htmlFilterSelected, /class="char-search-clear hidden"/);
 });

@@ -1629,8 +1629,47 @@ button {
   align-items: center;
 }
 
-.char-search-input {
+.char-search-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
   padding-right: 36px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.char-search-trigger.is-open {
+  border-color: var(--accent);
+}
+
+.char-search-trigger.is-placeholder {
+  color: var(--text-muted);
+}
+
+.char-search-trigger-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.char-search-chevron {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  pointer-events: none;
+  transition: transform var(--t-fast);
+}
+
+.char-search-trigger.is-open ~ .char-search-chevron {
+  transform: translateY(-50%) rotate(180deg);
 }
 
 .char-search-clear {
