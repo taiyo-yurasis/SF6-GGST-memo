@@ -16,6 +16,23 @@ import {
 } from './services/frameData.js';
 import { normalizeState } from './services/stateData.js';
 import {
+  isSupabaseConfigured,
+  getSupabaseConfig,
+  saveRuntimeConfig,
+  clearRuntimeConfig,
+  getCurrentSession,
+  signInWithEmailPassword,
+  signUpWithEmailPassword,
+  signOutAccount,
+  fetchRemoteState,
+  pushRemoteState,
+  loadSyncMeta,
+  markLocalDirty,
+  markSynced,
+  clearSyncMeta,
+  decideSyncAction,
+} from './services/supabaseSync.js';
+import {
   downloadJsonFile,
   createBackupPayload,
   parseBackupPayload,
@@ -95,6 +112,12 @@ const ui = {
   },
   modal: null,
   activeKb: null,
+  sync: {
+    session: null,
+    status: 'logged_out', // 'logged_out' | 'syncing' | 'synced' | 'dirty' | 'error' | 'offline'
+    error: '',
+    lastSyncedAt: loadSyncMeta().lastSyncedAt,
+  },
 };
 
 let pendingExternalState = null;
@@ -108,11 +131,186 @@ function isModalOpen() {
  * can suppress their success toast. Any local write supersedes a held
  * cross-tab update, which is therefore discarded here.
  */
+let syncPushTimer = null;
+let isSyncRunning = false;
+
+function getSyncBadgeMeta() {
+  if (!isSupabaseConfigured()) return { cls: '', label: '同期未設定' };
+  if (!ui.sync.session) return { cls: '', label: '未ログイン' };
+  switch (ui.sync.status) {
+    case 'syncing': return { cls: 'syncing', label: '同期中' };
+    case 'synced': return { cls: 'synced', label: '同期済' };
+    case 'dirty': return { cls: 'dirty', label: '未送信' };
+    case 'offline': return { cls: 'offline', label: 'オフライン' };
+    case 'error': return { cls: 'error', label: '同期エラー' };
+    default: return { cls: '', label: '同期' };
+  }
+}
+
+function updateHeaderSyncBadge() {
+  const btn = document.getElementById('header-sync-btn');
+  if (!btn) return;
+  const meta = getSyncBadgeMeta();
+  btn.innerHTML = `<span class="sync-dot ${meta.cls}"></span><span class="sync-dot-label">${esc(meta.label)}</span>`;
+  btn.title = ui.sync.session
+    ? `クラウド同期: ${meta.label}（${ui.sync.session.user.email}）`
+    : `クラウド同期: ${meta.label}`;
+}
+
+function applyRemoteCloudState(next, { userId, updatedAt, message = 'クラウドから同期しました' } = {}) {
+  state.settings = next.settings;
+  state.combos = next.combos;
+  state.neutrals = next.neutrals;
+  state.matchups = next.matchups;
+  saveLocalState(state);
+  if (userId && updatedAt) {
+    markSynced(userId, updatedAt);
+    ui.sync.lastSyncedAt = updatedAt;
+  }
+  ui.comboFilters.char = 'ALL';
+  ui.neutralFilters.char = 'ALL';
+  ui.matchupFilters.opponent = 'ALL';
+  ui.expandedMoveKey = null;
+  if (isModalOpen()) {
+    pendingExternalState = next;
+  } else {
+    renderShell();
+  }
+  showToast(message);
+}
+
+function scheduleCloudPush() {
+  if (!ui.sync.session || !isSupabaseConfigured()) return;
+  clearTimeout(syncPushTimer);
+  ui.sync.status = navigator.onLine ? 'dirty' : 'offline';
+  updateHeaderSyncBadge();
+  syncPushTimer = setTimeout(() => {
+    void pushToCloud();
+  }, 1200);
+}
+
+async function pushToCloud({ silent = true } = {}) {
+  const session = ui.sync.session;
+  if (!session || !isSupabaseConfigured()) return false;
+  if (!navigator.onLine) {
+    ui.sync.status = 'offline';
+    updateHeaderSyncBadge();
+    return false;
+  }
+  ui.sync.status = 'syncing';
+  ui.sync.error = '';
+  updateHeaderSyncBadge();
+  try {
+    const updatedAt = await pushRemoteState(session.user.id, state);
+    markSynced(session.user.id, updatedAt);
+    ui.sync.lastSyncedAt = updatedAt;
+    ui.sync.status = 'synced';
+    updateHeaderSyncBadge();
+    if (!silent) showToast('クラウドに保存しました');
+    return true;
+  } catch (err) {
+    ui.sync.status = 'error';
+    ui.sync.error = err?.message || 'クラウド保存に失敗しました';
+    updateHeaderSyncBadge();
+    if (!silent) showToast(`同期エラー: ${ui.sync.error}`, 'error');
+    return false;
+  }
+}
+
+async function syncWithCloud({ forceLoginCheck = false, silent = true } = {}) {
+  const session = ui.sync.session;
+  if (!session || !isSupabaseConfigured() || isSyncRunning) return;
+  if (!navigator.onLine) {
+    ui.sync.status = 'offline';
+    updateHeaderSyncBadge();
+    return;
+  }
+  isSyncRunning = true;
+  ui.sync.status = 'syncing';
+  ui.sync.error = '';
+  updateHeaderSyncBadge();
+  try {
+    const userId = session.user.id;
+    const remote = await fetchRemoteState(userId);
+    const meta = loadSyncMeta();
+    const action = decideSyncAction({
+      meta,
+      remoteUpdatedAt: remote.updatedAt,
+      hasRemoteRow: remote.exists,
+      userId,
+      forceLoginCheck,
+    });
+
+    if (action === 'push') {
+      const updatedAt = await pushRemoteState(userId, state);
+      markSynced(userId, updatedAt);
+      ui.sync.lastSyncedAt = updatedAt;
+      ui.sync.status = 'synced';
+      if (!silent) showToast('クラウドにアップロードしました');
+    } else if (action === 'pull') {
+      applyRemoteCloudState(remote.state, {
+        userId,
+        updatedAt: remote.updatedAt,
+        message: 'クラウドの最新データを反映しました',
+      });
+      ui.sync.status = 'synced';
+    } else if (action === 'conflict') {
+      const remoteDate = remote.updatedAt ? new Date(remote.updatedAt).toLocaleString('ja-JP') : '不明';
+      const r = remote.state;
+      const useCloud = window.confirm(
+        'クラウドとこの端末の両方にデータがあります。
+' +
+        `クラウド（${remoteDate}）: コンボ${r.combos.length}件 / 立ち回り${r.neutrals.length}件 / 対策${r.matchups.length}件
+` +
+        `この端末: コンボ${state.combos.length}件 / 立ち回り${state.neutrals.length}件 / 対策${state.matchups.length}件
+
+` +
+        'OK: クラウドのデータを使う（推奨）
+キャンセル: この端末のデータでクラウドを上書きする'
+      );
+      if (useCloud) {
+        backupLocalState(state);
+        applyRemoteCloudState(remote.state, {
+          userId,
+          updatedAt: remote.updatedAt,
+          message: 'クラウドのデータを読み込みました',
+        });
+        ui.sync.status = 'synced';
+      } else {
+        const confirmOverwrite = window.confirm('本当にこの端末のデータでクラウドを上書きしますか？');
+        if (confirmOverwrite) {
+          const updatedAt = await pushRemoteState(userId, state);
+          markSynced(userId, updatedAt);
+          ui.sync.lastSyncedAt = updatedAt;
+          ui.sync.status = 'synced';
+          showToast('この端末のデータでクラウドを上書きしました');
+        } else {
+          ui.sync.status = 'dirty';
+        }
+      }
+    } else {
+      ui.sync.lastSyncedAt = remote.updatedAt || meta.lastSyncedAt;
+      ui.sync.status = 'synced';
+      if (!silent) showToast('すでに最新状態です');
+    }
+  } catch (err) {
+    ui.sync.status = 'error';
+    ui.sync.error = err?.message || '同期に失敗しました';
+    if (!silent) showToast(`同期エラー: ${ui.sync.error}`, 'error');
+  } finally {
+    isSyncRunning = false;
+    updateHeaderSyncBadge();
+  }
+}
+
 function persist() {
   pendingExternalState = null;
   const ok = saveLocalState(state);
   if (!ok) {
     showToast('保存に失敗しました（容量不足の可能性があります）。バックアップJSONを書き出してください。', 'error');
+  } else {
+    markLocalDirty();
+    scheduleCloudPush();
   }
   return ok;
 }
@@ -208,6 +406,11 @@ function renderShell() {
           </div>
 
           <div class="header-spacer"></div>
+
+          <button type="button" class="sync-dot-btn" id="header-sync-btn" data-action="open-settings" title="クラウド同期設定">
+            <span class="sync-dot ${getSyncBadgeMeta().cls}"></span>
+            <span class="sync-dot-label">${esc(getSyncBadgeMeta().label)}</span>
+          </button>
 
           <button type="button" class="header-char-btn" data-action="open-settings" title="自キャラ・設定・バックアップ">
             <span class="header-char-label">自:</span>
@@ -1225,6 +1428,218 @@ function openMatchupModal(existing, presetOpp = null) {
   });
 }
 
+function renderSyncSettingsHtml() {
+  const cfg = getSupabaseConfig();
+  const session = ui.sync.session;
+  const meta = getSyncBadgeMeta();
+  const lastSyncLabel = ui.sync.lastSyncedAt
+    ? new Date(ui.sync.lastSyncedAt).toLocaleString('ja-JP')
+    : '未同期';
+
+  if (!cfg) {
+    return `
+      <div class="field-group">
+        <span class="field-label">クラウド同期（Supabase）</span>
+        <div class="sync-card">
+          <div class="sync-meta-text">
+            Supabase の Project URL と Anon Key を設定すると、iPad / iPhone 間でメモを同期できます。GitHub Secrets（<code>VITE_SUPABASE_URL</code> / <code>VITE_SUPABASE_ANON_KEY</code>）に設定しておけば、各端末での入力は不要です。
+          </div>
+          <input class="input text-mono" id="sb-url-input" type="url" placeholder="https://xxxxx.supabase.co" autocomplete="off" />
+          <input class="input text-mono" id="sb-key-input" type="text" placeholder="eyJ... (anon public key)" autocomplete="off" />
+          <button type="button" class="btn btn-primary btn-sm" id="sb-save-config">接続設定を保存</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (!session) {
+    return `
+      <div class="field-group">
+        <span class="field-label">クラウド同期（Supabase）</span>
+        <div class="sync-card">
+          <div class="sync-card-head">
+            <span class="sync-meta-text">ログインするとこの端末とクラウドを同期します</span>
+            ${cfg.source === 'runtime' ? `<button type="button" class="btn btn-secondary btn-sm" id="sb-clear-config">接続先リセット</button>` : ''}
+          </div>
+          <input class="input" id="sb-email" type="email" placeholder="メールアドレス" autocomplete="email" />
+          <input class="input" id="sb-password" type="password" placeholder="パスワード（6文字以上）" autocomplete="current-password" />
+          <div class="form-grid-2">
+            <button type="button" class="btn btn-primary" id="sb-login-btn">ログイン</button>
+            <button type="button" class="btn btn-secondary" id="sb-signup-btn">新規登録</button>
+          </div>
+          <span class="sync-meta-text">※ iPad / iPhone のホーム画面PWAで確実に使うため、メール＋パスワード方式を採用しています。</span>
+          <div class="sync-error-text" id="sb-auth-error" hidden></div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="field-group">
+      <span class="field-label">クラウド同期（Supabase）</span>
+      <div class="sync-card">
+        <div class="sync-card-head">
+          <span class="sync-email">${esc(session.user.email || 'ログイン中')}</span>
+          <span class="badge badge-ver"><span class="sync-dot ${meta.cls}" style="display:inline-block;margin-right:4px"></span>${esc(meta.label)}</span>
+        </div>
+        <div class="sync-meta-text">最終同期: ${esc(lastSyncLabel)}</div>
+        ${ui.sync.error ? `<div class="sync-error-text">${esc(ui.sync.error)}</div>` : ''}
+        <div class="form-grid-2">
+          <button type="button" class="btn btn-primary btn-sm" id="sb-sync-now">今すぐ同期</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="sb-logout-btn">ログアウト</button>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="sb-force-pull">クラウドから強制上書き読込</button>
+      </div>
+    </div>
+  `;
+}
+
+function bindSyncSettingsEvents() {
+  const saveCfgBtn = document.getElementById('sb-save-config');
+  if (saveCfgBtn) {
+    saveCfgBtn.addEventListener('click', () => {
+      const url = document.getElementById('sb-url-input')?.value || '';
+      const key = document.getElementById('sb-key-input')?.value || '';
+      try {
+        saveRuntimeConfig(url, key);
+        showToast('Supabase 接続設定を保存しました');
+        openSettingsModal();
+        updateHeaderSyncBadge();
+      } catch (err) {
+        showToast(err.message || '設定の保存に失敗しました', 'error');
+      }
+    });
+  }
+
+  const clearCfgBtn = document.getElementById('sb-clear-config');
+  if (clearCfgBtn) {
+    clearCfgBtn.addEventListener('click', () => {
+      clearRuntimeConfig();
+      ui.sync.session = null;
+      ui.sync.status = 'logged_out';
+      openSettingsModal();
+      updateHeaderSyncBadge();
+    });
+  }
+
+  const showAuthError = (msg) => {
+    const el = document.getElementById('sb-auth-error');
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = !msg;
+  };
+
+  const loginBtn = document.getElementById('sb-login-btn');
+  if (loginBtn) {
+    loginBtn.addEventListener('click', async () => {
+      const email = document.getElementById('sb-email')?.value || '';
+      const password = document.getElementById('sb-password')?.value || '';
+      if (!email || !password) { showAuthError('メールアドレスとパスワードを入力してください。'); return; }
+      loginBtn.disabled = true;
+      showAuthError('');
+      try {
+        const data = await signInWithEmailPassword(email, password);
+        ui.sync.session = data?.session || null;
+        if (ui.sync.session) {
+          showToast('ログインしました。同期を確認しています...');
+          openSettingsModal();
+          await syncWithCloud({ forceLoginCheck: true, silent: false });
+          if (isModalOpen()) openSettingsModal();
+        }
+      } catch (err) {
+        showAuthError(err?.message || 'ログインに失敗しました');
+      } finally {
+        loginBtn.disabled = false;
+      }
+    });
+  }
+
+  const signupBtn = document.getElementById('sb-signup-btn');
+  if (signupBtn) {
+    signupBtn.addEventListener('click', async () => {
+      const email = document.getElementById('sb-email')?.value || '';
+      const password = document.getElementById('sb-password')?.value || '';
+      if (!email || password.length < 6) {
+        showAuthError('メールアドレスと6文字以上のパスワードを入力してください。');
+        return;
+      }
+      signupBtn.disabled = true;
+      showAuthError('');
+      try {
+        const data = await signUpWithEmailPassword(email, password);
+        if (data?.session) {
+          ui.sync.session = data.session;
+          showToast('アカウントを作成してログインしました');
+          openSettingsModal();
+          await syncWithCloud({ forceLoginCheck: false, silent: false });
+          if (isModalOpen()) openSettingsModal();
+        } else {
+          showToast('確認メールを送信しました。メール内のリンクを開いてからログインしてください。');
+          showAuthError('確認メールを送信しました。認証後にログインしてください。');
+        }
+      } catch (err) {
+        showAuthError(err?.message || '新規登録に失敗しました');
+      } finally {
+        signupBtn.disabled = false;
+      }
+    });
+  }
+
+  const syncNowBtn = document.getElementById('sb-sync-now');
+  if (syncNowBtn) {
+    syncNowBtn.addEventListener('click', async () => {
+      syncNowBtn.disabled = true;
+      await syncWithCloud({ forceLoginCheck: false, silent: false });
+      if (document.getElementById('sb-sync-now')) openSettingsModal();
+    });
+  }
+
+  const forcePullBtn = document.getElementById('sb-force-pull');
+  if (forcePullBtn) {
+    forcePullBtn.addEventListener('click', async () => {
+      if (!ui.sync.session) return;
+      if (!window.confirm('この端末のメモをクラウドの内容で上書きしますか？（直前のデータはローカルに退避されます）')) return;
+      try {
+        const remote = await fetchRemoteState(ui.sync.session.user.id);
+        if (!remote.exists) {
+          showToast('クラウドにまだデータがありません', 'error');
+          return;
+        }
+        backupLocalState(state);
+        applyRemoteCloudState(remote.state, {
+          userId: ui.sync.session.user.id,
+          updatedAt: remote.updatedAt,
+          message: 'クラウドのデータで上書きしました',
+        });
+        ui.sync.status = 'synced';
+        closeModal();
+        renderShell();
+      } catch (err) {
+        showToast(err?.message || 'クラウド読み込みに失敗しました', 'error');
+      }
+    });
+  }
+
+  const logoutBtn = document.getElementById('sb-logout-btn');
+  if (logoutBtn) {
+    logoutBtn.addEventListener('click', async () => {
+      try {
+        clearTimeout(syncPushTimer);
+        await signOutAccount();
+        ui.sync.session = null;
+        ui.sync.status = 'logged_out';
+        ui.sync.error = '';
+        clearSyncMeta();
+        showToast('ログアウトしました');
+        openSettingsModal();
+        updateHeaderSyncBadge();
+      } catch (err) {
+        showToast(err?.message || 'ログアウトに失敗しました', 'error');
+      }
+    });
+  }
+}
+
 function openSettingsModal() {
   destroyActiveKb();
   const game = getGame();
@@ -1242,6 +1657,10 @@ function openSettingsModal() {
         </div>
 
         <div class="modal-body">
+          ${renderSyncSettingsHtml()}
+
+          <div class="divider"></div>
+
           <div class="field-group">
             <label class="field-label" for="set-my-char">メイン自キャラ（${esc(game)}）</label>
             <select class="select" id="set-my-char">
@@ -1291,6 +1710,8 @@ function openSettingsModal() {
       </div>
     </div>
   `;
+
+  bindSyncSettingsEvents();
 
   document.getElementById('set-my-char').addEventListener('change', (e) => {
     state.settings.myChar[game] = e.target.value;
@@ -1368,6 +1789,37 @@ async function bootstrap() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
+
+  // Restore Supabase session and sync on boot / app resume (iPad / iPhone PWA)
+  if (isSupabaseConfigured()) {
+    try {
+      const session = await getCurrentSession();
+      ui.sync.session = session;
+      if (session) {
+        await syncWithCloud({ forceLoginCheck: false, silent: true });
+      }
+    } catch {
+      ui.sync.status = 'error';
+      updateHeaderSyncBadge();
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && ui.sync.session) {
+      void syncWithCloud({ forceLoginCheck: false, silent: true });
+    }
+  });
+  window.addEventListener('online', () => {
+    if (ui.sync.session) {
+      void syncWithCloud({ forceLoginCheck: false, silent: true });
+    }
+  });
+  window.addEventListener('offline', () => {
+    if (ui.sync.session) {
+      ui.sync.status = 'offline';
+      updateHeaderSyncBadge();
+    }
+  });
 }
 
 bootstrap();
