@@ -5,6 +5,7 @@ import {
   filterMoves,
   findFramePunishStarters,
   isPunishable,
+  isSafeOnBlock,
   punishThreshold,
 } from '../services/frameData.js';
 import { formatCharLabel, getCharShortJp } from '../data/characters.js';
@@ -59,6 +60,7 @@ export function renderFrameTableResultsHtml({
   });
 
   const punishCount = allMoves.filter((m) => isPunishable(game, m.onBlock)).length;
+  const safeCount = allMoves.filter((m) => isSafeOnBlock(game, m.onBlock)).length;
   const plusCount = allMoves.filter((m) => typeof m.onBlock === 'number' && m.onBlock >= 1).length;
   const verifyCount = allMoves.filter((m) => m.needsVerify).length;
 
@@ -178,6 +180,10 @@ export function renderFrameTableResultsHtml({
         <div class="stat-lbl">確反あり (≤ ${punishThreshold(game)})</div>
       </div>
       <div class="stat-tile">
+        <div class="stat-val" style="color:var(--frame-safe-fg)">${safeCount}</div>
+        <div class="stat-lbl">確反なし (${punishThreshold(game) + 1}〜0)</div>
+      </div>
+      <div class="stat-tile">
         <div class="stat-val" style="color:var(--frame-plus-fg)">${plusCount}</div>
         <div class="stat-lbl">ガード有利 (≥ +1)</div>
       </div>
@@ -235,12 +241,14 @@ export function renderFrameTableModule({
   const allMoves = activeEntry.moves || [];
 
   const punishCount = allMoves.filter((m) => isPunishable(game, m.onBlock)).length;
+  const safeCount = allMoves.filter((m) => isSafeOnBlock(game, m.onBlock)).length;
   const plusCount = allMoves.filter((m) => typeof m.onBlock === 'number' && m.onBlock >= 1).length;
   const verifyCount = allMoves.filter((m) => m.needsVerify).length;
 
   const quickChips = [
     { key: 'all', label: `すべて (${allMoves.length})`, cls: '' },
     { key: 'punish', label: `確反あり (${punishCount})`, cls: 'danger' },
+    { key: 'safe', label: `確反なし (${safeCount})`, cls: 'safe' },
     { key: 'plus', label: `ガード有利 (${plusCount})`, cls: 'success' },
     { key: 'verify', label: `要再検証 (${verifyCount})`, cls: 'warn' },
   ].map((q) => `<button type="button" class="chip ${q.cls} ${filters.quick === q.key ? 'active' : ''}" data-frame-quick="${esc(q.key)}">${esc(q.label)}</button>`).join('');

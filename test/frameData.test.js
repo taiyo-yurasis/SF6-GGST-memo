@@ -5,6 +5,7 @@ import {
   validateFrameDataArray,
   punishThreshold,
   isPunishable,
+  isSafeOnBlock,
   filterMoves,
   findFramePunishStarters,
   isPunishStarterCandidate,
@@ -76,6 +77,52 @@ test('filterMoves punish uses the game threshold', () => {
   assert.deepEqual(
     filterMoves(moves, { game: 'GGST', quick: 'punish' }).map((m) => m.name),
     ['b']
+  );
+});
+
+test('isSafeOnBlock and filterMoves safe follow per-game thresholds and include 0F', () => {
+  // SF6: safe is -3..0 (punish is <= -4)
+  assert.equal(isSafeOnBlock('SF6', -4), false);
+  assert.equal(isSafeOnBlock('SF6', -3), true);
+  assert.equal(isSafeOnBlock('SF6', -2), true);
+  assert.equal(isSafeOnBlock('SF6', -1), true);
+  assert.equal(isSafeOnBlock('SF6', 0), true);
+  assert.equal(isSafeOnBlock('SF6', 1), false);
+  assert.equal(isSafeOnBlock('SF6', null), false);
+
+  // GGST: safe is -4..0 (punish is <= -5)
+  assert.equal(isSafeOnBlock('GGST', -5), false);
+  assert.equal(isSafeOnBlock('GGST', -4), true);
+  assert.equal(isSafeOnBlock('GGST', -3), true);
+  assert.equal(isSafeOnBlock('GGST', 0), true);
+  assert.equal(isSafeOnBlock('GGST', 1), false);
+  assert.equal(isSafeOnBlock('GGST', null), false);
+
+  const moves = [
+    { name: 'plus1', command: '5MP', category: 'normal', onBlock: 1, notes: '', guard: '上', needsVerify: false },
+    { name: 'even0', command: '5LP', category: 'normal', onBlock: 0, notes: '', guard: '上', needsVerify: false },
+    { name: 'm3', command: '2LP', category: 'normal', onBlock: -3, notes: '', guard: '下', needsVerify: false },
+    { name: 'm4', command: '2MP', category: 'special', onBlock: -4, notes: '突進', guard: '上', needsVerify: true },
+    { name: 'm5', command: '2HP', category: 'special', onBlock: -5, notes: '', guard: '上', needsVerify: false },
+    { name: 'nullG', command: '6D', category: 'throw', onBlock: null, notes: '', guard: '投', needsVerify: false },
+  ];
+
+  // SF6: excludes -4 and -5, includes -3 and 0, excludes +1 and null
+  assert.deepEqual(
+    filterMoves(moves, { game: 'SF6', quick: 'safe' }).map((m) => m.name),
+    ['even0', 'm3']
+  );
+
+  // GGST: includes -4 (even when needsVerify: true), -3, and 0; excludes -5, +1, null
+  assert.deepEqual(
+    filterMoves(moves, { game: 'GGST', quick: 'safe' }).map((m) => m.name),
+    ['even0', 'm3', 'm4']
+  );
+
+  // AND condition with category + query
+  assert.deepEqual(
+    filterMoves(moves, { game: 'GGST', quick: 'safe', category: 'special', query: '突進' }).map((m) => m.name),
+    ['m4']
   );
 });
 

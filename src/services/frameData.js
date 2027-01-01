@@ -32,6 +32,14 @@ export function isPunishable(game, onBlock) {
   return typeof onBlock === 'number' && onBlock <= punishThreshold(game);
 }
 
+/**
+ * Safe on block (including even 0F): strictly better than the per-game
+ * punish threshold and <= 0 (SF6: -3..0, GGST: -4..0).
+ */
+export function isSafeOnBlock(game, onBlock) {
+  return typeof onBlock === 'number' && onBlock > punishThreshold(game) && onBlock <= 0;
+}
+
 function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
@@ -252,6 +260,8 @@ export function filterMoves(moves, { game = 'SF6', category = 'all', quick = 'al
 
     if (quick === 'punish') {
       if (!isPunishable(game, m.onBlock)) return false;
+    } else if (quick === 'safe') {
+      if (!isSafeOnBlock(game, m.onBlock)) return false;
     } else if (quick === 'plus') {
       if (typeof m.onBlock !== 'number' || m.onBlock < 1) return false;
     } else if (quick === 'verify') {
