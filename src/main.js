@@ -257,16 +257,11 @@ async function syncWithCloud({ forceLoginCheck = false, silent = true } = {}) {
     } else if (action === 'conflict') {
       const remoteDate = remote.updatedAt ? new Date(remote.updatedAt).toLocaleString('ja-JP') : '不明';
       const r = remote.state;
-      const useCloud = window.confirm(
-        'クラウドとこの端末の両方にデータがあります。
-' +
-        `クラウド（${remoteDate}）: コンボ${r.combos.length}件 / 立ち回り${r.neutrals.length}件 / 対策${r.matchups.length}件
-` +
-        `この端末: コンボ${state.combos.length}件 / 立ち回り${state.neutrals.length}件 / 対策${state.matchups.length}件
-
-` +
-        'OK: クラウドのデータを使う（推奨）
-キャンセル: この端末のデータでクラウドを上書きする'
+const useCloud = window.confirm(
+        'クラウドとこの端末の両方にデータがあります。\n' +
+        `クラウド（${remoteDate}）: コンボ${r.combos.length}件 / 立ち回り${r.neutrals.length}件 / 対策${r.matchups.length}件\n` +
+        `この端末: コンボ${state.combos.length}件 / 立ち回り${state.neutrals.length}件 / 対策${state.matchups.length}件\n\n` +
+        'OK: クラウドのデータを使う（推奨）\nキャンセル: この端末のデータでクラウドを上書きする'
       );
       if (useCloud) {
         backupLocalState(state);
